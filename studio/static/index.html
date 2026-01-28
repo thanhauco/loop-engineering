@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Keystone Studio · the loop that closes itself</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+</head>
+<body>
+  <div class="mesh" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="nav">
+    <div class="mark">
+      <span class="keystone-glyph" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="26" height="26"><path d="M8 27 L11 9 a5 4 0 0 1 10 0 L24 27 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M16 5 V27" stroke="currentColor" stroke-width="1.4" opacity="0.5"/></svg>
+      </span>
+      <div>
+        <strong>Keystone</strong>
+        <span class="mark-sub">Studio</span>
+      </div>
+    </div>
+    <nav class="nav-links">
+      <a href="#console">console</a>
+      <a href="#how">how it works</a>
+      <span class="tag">self&#8209;healing&nbsp;agent&nbsp;loops</span>
+    </nav>
+  </header>
+
+  <!-- HERO ------------------------------------------------------------ -->
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow">the loop that closes itself</p>
+      <h1>Don't babysit the run.<br/><span class="grad">Mend it.</span></h1>
+      <p class="lede">
+        An autonomous loop that fails autonomously is worse than no loop at all.
+        Keystone turns recovery into its own loop — <em>fault, diagnosis, mend,
+        replay, ward</em> — so every failure makes the next one harder.
+      </p>
+      <div class="hero-cta">
+        <a href="#console" class="btn primary">Open the console</a>
+        <a href="#how" class="btn ghost">See the loop</a>
+      </div>
+    </div>
+
+    <!-- the loop ring -->
+    <div class="ring-wrap">
+      <div class="ring-stage" id="ringStage">
+        <svg class="ring-svg" viewBox="0 0 320 320">
+          <defs>
+            <linearGradient id="arcGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#33e6a0"/>
+              <stop offset="0.5" stop-color="#7aa2ff"/>
+              <stop offset="1" stop-color="#c08bff"/>
+            </linearGradient>
+          </defs>
+          <circle class="ring-track" cx="160" cy="160" r="128" />
+          <circle class="ring-arc" id="ringArc" cx="160" cy="160" r="128" />
+        </svg>
+        <div class="ring-core">
+          <span class="ring-core-glyph">
+            <svg viewBox="0 0 32 32" width="30" height="30"><path d="M8 27 L11 9 a5 4 0 0 1 10 0 L24 27 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="ring-core-label" id="ringStatus">idle</span>
+        </div>
+        <ul class="ring-nodes" id="ringNodes">
+          <li data-stage="run"><span>1</span>run</li>
+          <li data-stage="guard"><span>2</span>guard</li>
+          <li data-stage="fault"><span>3</span>diagnose</li>
+          <li data-stage="mend"><span>4</span>mend</li>
+          <li data-stage="replay"><span>5</span>replay</li>
+          <li data-stage="ward"><span>6</span>ward</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONSOLE --------------------------------------------------------- -->
+  <section class="console" id="console">
+    <div class="console-grid">
+      <!-- composer -->
+      <div class="card composer">
+        <div class="card-head">
+          <h2>Input stream</h2>
+          <span class="muted">one JSON object per line</span>
+        </div>
+        <textarea id="streamInput" spellcheck="false" rows="11"></textarea>
+        <div class="composer-actions">
+          <button id="runBtn" class="btn primary block">
+            <span class="btn-label">Run unattended</span>
+            <span class="spinner" hidden></span>
+          </button>
+          <button id="resetBtn" class="btn ghost">Defaults</button>
+        </div>
+        <p class="hint">Nobody watches the run. Faults route into the mend loop — never back to you. <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> to run.</p>
+      </div>
+
+      <!-- results -->
+      <div class="card results">
+        <div class="stat-row">
+          <div class="stat"><b id="sTotal">—</b><span>runs</span></div>
+          <div class="stat ok"><b id="sCleared">—</b><span>cleared</span></div>
+          <div class="stat warn"><b id="sMended">—</b><span>mended</span></div>
+          <div class="stat bad"><b id="sUnresolved">—</b><span>unresolved</span></div>
+        </div>
+
+        <div class="tabs">
+          <button class="tab active" data-tab="runs">Runs</button>
+          <button class="tab" data-tab="guards">Guard suite <span class="pill" id="guardCount">0</span></button>
+          <button class="tab" data-tab="wards">Wards <span class="pill" id="wardCount">0</span></button>
+        </div>
+
+        <div id="pane-runs" class="pane active">
+          <div class="empty" id="runsEmpty">Run the engine to watch faults mend themselves.</div>
+          <ul class="runs" id="runList"></ul>
+        </div>
+
+        <div id="pane-guards" class="pane">
+          <p class="pane-note">The judgement you must trust before you walk away. One baseline guard, <strong>plus one ward for every real failure.</strong></p>
+          <ul class="chips" id="guardList"></ul>
+        </div>
+
+        <div id="pane-wards" class="pane">
+          <p class="pane-note">Each mended fault, frozen into a permanent guard. The loop grows harder to break the longer it runs.</p>
+          <ul class="wards" id="wardList"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW ------------------------------------------------------------- -->
+  <section class="how" id="how">
+    <h2>Recovery is its own loop</h2>
+    <ol class="how-steps">
+      <li><span class="n">01</span><h3>Record</h3><p>Every run is captured in full — inputs, steps, outcome. You can't heal what you never recorded.</p></li>
+      <li><span class="n">02</span><h3>Guard</h3><p>A growing suite judges each run. A suite you trust is the only thing that lets you leave.</p></li>
+      <li><span class="n">03</span><h3>Diagnose</h3><p>A faulty run gets a root cause and a concrete proposed mend you can accept.</p></li>
+      <li><span class="n">04</span><h3>Replay</h3><p>The fix is verified against the <em>exact</em> inputs that broke — not a paraphrase.</p></li>
+      <li><span class="n">05</span><h3>Ward</h3><p>The fault freezes into a permanent guard. Every break makes the loop harder to break next time.</p></li>
+    </ol>
+  </section>
+
+  <footer class="foot">
+    Keystone moved the leverage point. It didn't remove the engineer who closes the loop when something breaks.
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
