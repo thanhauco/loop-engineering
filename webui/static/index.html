@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>loop-engineering · self-repairing harness</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17 2.1l4 4-4 4" />
+          <path d="M3 12.5v-2a4 4 0 0 1 4-4h14" />
+          <path d="M7 21.9l-4-4 4-4" />
+          <path d="M21 11.5v2a4 4 0 0 1-4 4H3" />
+        </svg>
+      </span>
+      <div class="brand-text">
+        <h1>loop&#8209;engineering</h1>
+        <p>a loop running unattended is also a loop failing unattended</p>
+      </div>
+    </div>
+    <a class="ghost-link" href="https://github.com/comet-ml/opik" target="_blank" rel="noopener">
+      inspired by Opik · Apache&#8209;2.0 ↗
+    </a>
+  </header>
+
+  <main class="layout">
+    <!-- LEFT: control + the loop diagram -->
+    <section class="panel control">
+      <div class="panel-head">
+        <h2>the loop</h2>
+        <span class="muted">debugging becomes its own loop</span>
+      </div>
+
+      <ol class="loop-flow" id="loopFlow">
+        <li data-stage="run"><span class="dot"></span>agent run</li>
+        <li data-stage="check"><span class="dot"></span>checker</li>
+        <li data-stage="cause"><span class="dot"></span>root cause</li>
+        <li data-stage="fix"><span class="dot"></span>proposed fix</li>
+        <li data-stage="rerun"><span class="dot"></span>rerun exact inputs</li>
+        <li data-stage="lock"><span class="dot"></span>regression test</li>
+      </ol>
+
+      <label class="field-label" for="streamInput">input stream (one JSON object per line)</label>
+      <textarea id="streamInput" spellcheck="false" rows="9"></textarea>
+
+      <div class="actions">
+        <button id="runBtn" class="btn primary">
+          <span class="btn-label">Run unattended</span>
+          <span class="spinner" hidden></span>
+        </button>
+        <button id="resetBtn" class="btn ghost">Reset defaults</button>
+      </div>
+      <p class="hint">The harness runs without anyone watching. Failures route into the repair loop, never back to your inbox.</p>
+    </section>
+
+    <!-- RIGHT: results -->
+    <section class="panel results">
+      <div class="stats" id="stats">
+        <div class="stat"><span class="stat-num" id="statTotal">—</span><span class="stat-label">runs</span></div>
+        <div class="stat ok"><span class="stat-num" id="statPass">—</span><span class="stat-label">passed first try</span></div>
+        <div class="stat warn"><span class="stat-num" id="statRepaired">—</span><span class="stat-label">repaired</span></div>
+        <div class="stat bad"><span class="stat-num" id="statUnresolved">—</span><span class="stat-label">unresolved</span></div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="runs">Runs</button>
+        <button class="tab" data-tab="suite">Checker suite <span class="badge" id="suiteCount">0</span></button>
+        <button class="tab" data-tab="cases">Regressions <span class="badge" id="casesCount">0</span></button>
+      </div>
+
+      <div class="tab-body">
+        <div class="tab-pane active" id="pane-runs">
+          <div class="empty" id="runsEmpty">
+            <p>Run the harness to watch failures get debugged automatically.</p>
+          </div>
+          <ul class="run-list" id="runList"></ul>
+        </div>
+
+        <div class="tab-pane" id="pane-suite">
+          <p class="pane-intro">The checker you must trust before you walk away. It starts with one baseline check and <strong>grows from every real failure.</strong></p>
+          <ul class="chip-list" id="suiteList"></ul>
+        </div>
+
+        <div class="tab-pane" id="pane-cases">
+          <p class="pane-intro">Each debugged failure, locked out for good. Every break makes the loop a little harder to break next time.</p>
+          <ul class="case-list" id="caseList"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>loop engineering moved the leverage point. it didn't remove the engineer who closes the loop when something breaks.</span>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
