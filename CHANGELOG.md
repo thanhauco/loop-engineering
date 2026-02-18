@@ -3,6 +3,37 @@
 All notable changes to this project are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] — 2026-06-09
+
+**Loop Engineering OS v2 — an Agent Reliability Platform.** A new `loop_os`
+package implements the reliability/observability/evolution layers on top of
+Keystone, fully runnable and tested (no third-party runtime dependencies).
+
+### `loop_os` — the v2 platform
+
+- **Loop DSL** (`dsl.py`) — loops as data; `parse_loop` builds a `LoopDefinition` DAG.
+- **Loop runtime** (`runtime.py`) — async `LoopEngine` state machine with retries,
+  checkpointing, and span-traced node execution; routes node failures to repair.
+- **OpenTelemetry-style spans** (`spans.py`) — nested `Tracer`/`Span` trees.
+- **Failure taxonomy** (`taxonomy.py`) — 14 categories + keyword `FailureClassifier`.
+- **Multi-agent repair pipeline** (`repair_pipeline.py`) — explicit
+  RootCause → Patch → Replay → Evaluator → Regression agents + knowledge graph.
+- **Replay engine** (`replay.py`) — capture inputs/context/memory/tools/prompt and
+  replay a failure exactly; `is_reproducible`.
+- **Evaluator factory** (`evaluator_factory.py`) — generate guards from real failures.
+- **Agent observatory** (`observatory.py`) — Datadog-for-agents dashboard metrics.
+- **Evolution system** (`evolution.py`) — `ArchitectureSearch`, `PromptEvolution`,
+  `WorkflowEvolution` (AutoML for agents).
+- **Agent Reliability Platform** (`platform.py`) — orchestrates everything;
+  `answers_the_question()` is `True` only when a fleet runs unattended and every
+  incident is resolved.
+
+### Added
+
+- `examples/v2_demo.py` — exercises every v2 subsystem end to end.
+- `docs/V2.md` — the v2 architecture, repository shape, and tech-stack mapping.
+- Packaging now includes `loop_os`; **59 tests** total.
+
 ## [1.0.0] — 2026-06-09
 
 First stable release. Two complete, dependency-free implementations of the
@@ -54,4 +85,5 @@ All five architecture subsystems, implemented and tested:
 - Packaging includes `loop_engineering`, `keystone`, `studio`, and `webui`.
 - **38 tests**, no third-party runtime dependencies.
 
+[2.0.0]: https://example.com/loop-engineering/releases/tag/v2.0.0
 [1.0.0]: https://example.com/loop-engineering/releases/tag/v1.0.0

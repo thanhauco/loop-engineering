@@ -151,6 +151,38 @@ suite, and the ward ledger — all driving the real engine. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full repair workflow,
 knowledge-graph model, and the self-healing agent operating system.
 
+---
+
+## Loop Engineering OS v2 — Agent Reliability Platform
+
+The [loop_os](loop_os) package takes the idea to fleet scale: not *"can an agent
+complete a task?"* but **"can 10,000 agents run for 30 days without human
+supervision?"** It implements the reliability, observability, and evolution
+layers as real, tested code on top of Keystone.
+
+| Subsystem | Module | What it does |
+| --- | --- | --- |
+| Loop DSL | `loop_os/dsl.py` | Loops as data; `parse_loop` builds a DAG. |
+| Loop runtime | `loop_os/runtime.py` | Async `LoopEngine` state machine + retries + checkpoints. |
+| Spans | `loop_os/spans.py` | OpenTelemetry-style nested tracing. |
+| Failure taxonomy | `loop_os/taxonomy.py` | 14 categories + classifier. |
+| Repair pipeline | `loop_os/repair_pipeline.py` | RCA → patch → replay → eval → regression → KG. |
+| Replay engine | `loop_os/replay.py` | Reproduce a failure exactly. |
+| Evaluator factory | `loop_os/evaluator_factory.py` | Generate evaluators from real failures. |
+| Observatory | `loop_os/observatory.py` | Datadog-for-agents dashboard metrics. |
+| Evolution | `loop_os/evolution.py` | Architecture / prompt / workflow search (AutoML for agents). |
+| Platform | `loop_os/platform.py` | `AgentReliabilityPlatform` — runs unattended and heals itself. |
+
+```bash
+python -m examples.v2_demo     # every v2 subsystem, end to end
+```
+
+`AgentReliabilityPlatform.run(stream)` answers the endgame question — *can my AI
+system run unattended, detect its own failures, explain, repair, test, and become
+more reliable after every incident?* — and `answers_the_question()` is `True`
+only when the whole fleet ran unattended and every incident was resolved. See
+[docs/V2.md](docs/V2.md).
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
