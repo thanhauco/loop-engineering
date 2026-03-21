@@ -183,6 +183,18 @@ more reliable after every incident?* — and `answers_the_question()` is `True`
 only when the whole fleet ran unattended and every incident was resolved. See
 [docs/V2.md](docs/V2.md).
 
+### The console (mission-control dashboard)
+
+[console/](console) is a production-style dark dashboard — sidebar navigation,
+live stat cards with sparklines, a stacked loop-runs-over-time chart, failure
+taxonomy donut, repair-system gauge, top loops, recent failures, an agent system
+timeline, and an active-loops table — all rendered with vanilla JS + inline SVG
+(no frameworks, no build step) and **backed by the real `loop_os` platform**:
+
+```bash
+python -m console.server        # then open http://localhost:8300
+```
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

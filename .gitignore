@@ -21,3 +21,6 @@ env/
 # Loop-engineering run artifacts (traces + regression stores)
 loop-eng-*/
 *.local.json
+
+# Design reference images dropped into the workspace
+mock.png
