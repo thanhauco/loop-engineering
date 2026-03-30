@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Loop Engineering OS</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+</head>
+<body>
+<div class="app">
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-logo">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2.1l4 4-4 4"/><path d="M3 12.5v-2a4 4 0 0 1 4-4h14"/><path d="M7 21.9l-4-4 4-4"/><path d="M21 11.5v2a4 4 0 0 1-4 4H3"/></svg>
+      </span>
+      <span class="brand-name">Loop Engineering OS</span>
+      <span class="brand-badge">β</span>
+    </div>
+
+    <nav class="nav" id="nav">
+      <a class="nav-item active" data-view="overview"><span class="ni">◎</span>Overview</a>
+      <a class="nav-item" data-view="loops"><span class="ni">⟳</span>Loops</a>
+      <a class="nav-item" data-view="traces"><span class="ni">≣</span>Traces</a>
+      <a class="nav-item" data-view="evaluations"><span class="ni">✓</span>Evaluations</a>
+      <a class="nav-item" data-view="failures"><span class="ni">⚠</span>Failures</a>
+      <a class="nav-item" data-view="replay"><span class="ni">↺</span>Replay Center</a>
+      <a class="nav-item" data-view="repair"><span class="ni">✚</span>Repair Center</a>
+      <a class="nav-item" data-view="regression"><span class="ni">⊘</span>Regression Tests</a>
+      <a class="nav-item" data-view="kg"><span class="ni">⬡</span>Knowledge Graph</a>
+      <a class="nav-item" data-view="prompt"><span class="ni">✎</span>Prompt Studio</a>
+      <a class="nav-item" data-view="agents"><span class="ni">◍</span>Agents</a>
+      <a class="nav-item" data-view="datasets"><span class="ni">▦</span>Datasets</a>
+      <a class="nav-item" data-view="settings"><span class="ni">⚙</span>Settings</a>
+    </nav>
+
+    <div class="health" id="health">
+      <div class="health-head">
+        <span>System Health</span>
+        <span class="health-pill">● Healthy</span>
+      </div>
+      <div class="health-row"><span>Workers</span><b id="hWorkers">—</b><svg class="hspark" data-spark="workers"></svg></div>
+      <div class="health-row"><span>Queue</span><b id="hQueue">—</b><svg class="hspark" data-spark="queue"></svg></div>
+      <div class="health-row"><span>CPU</span><b id="hCpu">—</b><svg class="hspark" data-spark="cpu"></svg></div>
+      <div class="health-row"><span>Memory</span><b id="hMem">—</b><svg class="hspark" data-spark="memory"></svg></div>
+    </div>
+
+    <div class="sidebar-foot">
+      <span id="version">v0.8.0</span>
+      <span class="foot-icons">⌥ ◷ ☾</span>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <div class="main">
+    <header class="topbar">
+      <div class="search">
+        <span class="search-ic">⌕</span>
+        <input type="text" placeholder="Search loops, traces, agents, failures..." />
+        <span class="kbd">⌘K</span>
+      </div>
+      <div class="top-right">
+        <button class="bell">🔔<span class="bell-dot">12</span></button>
+        <div class="profile">
+          <span class="avatar">AC</span>
+          <span class="who"><b>Alex Chen</b><small>Admin</small></span>
+          <span class="caret">▾</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="page-head">
+        <div>
+          <h1>Overview</h1>
+          <p>Monitor your autonomous loops and self-healing system</p>
+        </div>
+        <div class="page-actions">
+          <span class="realtime">● Realtime</span>
+          <span class="range">Last 24h ▾</span>
+        </div>
+      </div>
+
+      <!-- STAT CARDS -->
+      <section class="stat-grid" id="statGrid"></section>
+
+      <!-- ROW: runs chart + recent failures -->
+      <section class="row row-2">
+        <div class="panel chart-panel">
+          <div class="panel-head">
+            <h2>Loop Runs Over Time</h2>
+            <span class="range sm">Last 24 Hours ▾</span>
+          </div>
+          <div class="legend" id="chartLegend"></div>
+          <svg id="runsChart" class="runs-chart" viewBox="0 0 760 300" preserveAspectRatio="none"></svg>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Recent Failures</h2>
+            <a class="link">View all</a>
+          </div>
+          <ul class="failures" id="recentFailures"></ul>
+        </div>
+      </section>
+
+      <!-- ROW: breakdown + repair + top loops -->
+      <section class="row row-3">
+        <div class="panel">
+          <div class="panel-head"><h2>Failure Breakdown</h2></div>
+          <div class="donut-wrap">
+            <svg id="donut" viewBox="0 0 180 180"></svg>
+            <ul class="donut-legend" id="donutLegend"></ul>
+          </div>
+          <a class="link block">View all failures →</a>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h2>Repair System Performance</h2></div>
+          <div class="gauge-wrap">
+            <svg id="gauge" viewBox="0 0 180 180"></svg>
+            <div class="gauge-stats" id="gaugeStats"></div>
+          </div>
+          <a class="link block">Go to Repair Center →</a>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h2>Top Loops by Runs</h2></div>
+          <ul class="top-loops" id="topLoops"></ul>
+          <a class="link block">View all loops →</a>
+        </div>
+      </section>
+
+      <!-- ROW: active loops + timeline -->
+      <section class="row row-active">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Active Loops</h2>
+            <a class="link">View all →</a>
+          </div>
+          <table class="loops-table" id="activeLoops">
+            <thead><tr><th>Loop Name</th><th>Status</th><th>Progress</th><th>Success Rate</th><th>Avg. Latency</th><th>Cost (24h)</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>System Timeline</h2>
+            <a class="link">View full trace</a>
+          </div>
+          <ul class="timeline" id="timeline"></ul>
+          <a class="link block">View full trace ›</a>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
