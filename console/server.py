@@ -27,13 +27,52 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List
 
-from keystone import Ledger
+from keystone import GuardSuite, KnowledgeGraph, Ledger
 
-from examples.slug_agent import SlugAnalyst, reset_config, slugify_agent
+from examples.slug_agent import CONFIG, SlugAnalyst, reset_config, slugify_agent
 
-from loop_os import AgentReliabilityPlatform
+from loop_os import (
+    AgentReliabilityPlatform,
+    ArchitectureSearch,
+    Candidate,
+    EvaluatorFactory,
+    FailureClassifier,
+    FailureSample,
+    LoopEngine,
+    NodeResult,
+    ReplayEngine,
+    parse_loop,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
+
+# The incident stream the platform heals; reused across every view so the
+# console presents one consistent "world".
+STREAM = [
+    {"title": "Hello World"},
+    {"title": "Café Mornings"},
+    {"title": "Tom & Jerry"},
+    {"title": "Crème & Sugar"},
+    {"title": "Naïve Façade"},
+    {"title": "   "},
+    {"title": "Already-Fine"},
+]
+
+# The Loop DSL shown in the Loops / Traces views.
+CODING_LOOP_DSL = """
+name: coding_loop
+nodes:
+  - planner
+  - coder
+  - reviewer
+  - evaluator
+edges:
+  - planner -> coder
+  - coder -> reviewer
+  - reviewer -> evaluator
+failure:
+  evaluator -> repair
+"""
 
 # A small fleet of named loops shown in the dashboard.
 LOOPS = [
@@ -183,6 +222,350 @@ def _overview() -> Dict[str, Any]:
     }
 
 
+# ----------------------------------------------------------------------------
+# Live "world": run the real platform + subsystems once and cache the result so
+# every view reads consistent, real data without re-running on every request.
+# ----------------------------------------------------------------------------
+_WORLD: Dict[str, Any] | None = None
+
+
+def _run_platform() -> Dict[str, Any]:
+    reset_config()
+    ledger = Ledger(Path(tempfile.mkdtemp(prefix="loop-os-console-")))
+    platform = AgentReliabilityPlatform(slugify_agent, SlugAnalyst(), ledger)
+    report = platform.run(STREAM)
+    return {"platform": platform, "report": report, "ledger": ledger}
+
+
+def _run_loop_engine() -> Dict[str, Any]:
+    """Execute the coding_loop DAG to produce a real span tree for Traces."""
+    loop = parse_loop(CODING_LOOP_DSL)
+
+    async def ok(state):
+        return NodeResult(node=state.current, output=f"{state.current} ok")
+
+    async def fail_eval(state):
+        return NodeResult(node=state.current, failed=True,
+                          fault="retrieval returned empty context")
+
+    engine = LoopEngine({"planner": ok, "coder": ok, "reviewer": ok, "evaluator": fail_eval})
+    run = engine.run(loop, task={"goal": "ship feature"})
+    return {"loop": loop, "run": run}
+
+
+def _build_world() -> Dict[str, Any]:
+    pf = _run_platform()
+    platform, report, ledger = pf["platform"], pf["report"], pf["ledger"]
+
+    # Replay: capture each faulty incident so the Replay view is real.
+    reset_config()
+    replay_engine = ReplayEngine(slugify_agent)
+    replay_rows: List[Dict[str, Any]] = []
+    classifier = FailureClassifier()
+    for inc in report.incidents:
+        if inc.status in ("repaired", "unresolved"):
+            run = slugify_agent(dict(inc.inputs))
+            replay_engine.capture(run, context={"retrieved": []}, prompt="slugify: {title}")
+            replay_rows.append({
+                "trace_id": run.run_id[:12],
+                "inputs": inc.inputs,
+                "reproducible": replay_engine.is_reproducible(run.run_id),
+                "fault": (run.faulting_step.fault if run.faulting_step else run.fault) or "",
+            })
+
+    # Generated evaluators (from real failures).
+    samples = [
+        FailureSample(dict(inc.inputs),
+                      next((s for s in [inc.root_cause] if s), inc.category or "fault"))
+        for inc in report.incidents if inc.status in ("repaired", "unresolved")
+    ]
+    generated = []
+    if samples:
+        try:
+            generated = platform.factory.create_all(samples)
+        except Exception:
+            generated = []
+
+    # Knowledge graph nodes / edges / cypher.
+    kg = platform.knowledge
+    nodes = [{"label": n.label, "key": n.key, "props": dict(n.props)} for n in kg.backend.nodes()]
+    edges = [{"rel": e.rel, "src": e.src, "dst": e.dst} for e in kg.backend.edges()]
+    cypher = kg.to_cypher()
+
+    le = _run_loop_engine()
+
+    return {
+        "report": report,
+        "ledger": ledger,
+        "suite": platform.suite,
+        "replay": replay_rows,
+        "generated_evaluators": generated,
+        "kg": {"nodes": nodes, "edges": edges, "cypher": cypher},
+        "classifier": classifier,
+        "loop_engine": le,
+    }
+
+
+def _world() -> Dict[str, Any]:
+    global _WORLD
+    if _WORLD is None:
+        _WORLD = _build_world()
+    return _WORLD
+
+
+SEVERITY_BY_CATEGORY = {
+    "retrieval": "high", "hallucination": "high", "infrastructure": "high",
+    "tool": "medium", "api": "medium", "reasoning": "medium", "execution": "medium",
+    "cost": "medium", "latency": "low", "prompt": "low", "context": "low",
+    "memory": "low", "planning": "low", "safety": "high", "unknown": "low",
+}
+
+
+# ---- per-view builders -----------------------------------------------------
+def _view_loops() -> Dict[str, Any]:
+    w = _world()
+    loop = w["loop_engine"]["loop"]
+    return {
+        "title": "Loops",
+        "subtitle": "Declarative loops (DAGs) and the live fleet",
+        "definition": {
+            "name": loop.name,
+            "entry": loop.entry,
+            "nodes": loop.nodes,
+            "edges": [{"from": s, "to": d} for s, d in loop.edges],
+            "failure": [{"from": s, "to": d} for s, d in loop.failure_edges],
+        },
+        "fleet": LOOPS,
+        "active": ACTIVE_LOOPS,
+    }
+
+
+def _view_traces() -> Dict[str, Any]:
+    w = _world()
+    run = w["loop_engine"]["run"]
+    spans = []
+    for s in run.tracer.flatten():
+        spans.append({
+            "name": s.name,
+            "status": s.status,
+            "duration_ms": s.duration_ms,
+            "attributes": s.attributes,
+        })
+    return {
+        "title": "Traces",
+        "subtitle": "OpenTelemetry-style span tree from the coding_loop run",
+        "trace_id": run.tracer.trace_id[:12],
+        "path": run.path,
+        "failed_at": run.fault_node,
+        "spans": spans,
+    }
+
+
+def _view_failures() -> Dict[str, Any]:
+    w = _world()
+    report = w["report"]
+    classifier = w["classifier"]
+    rows = []
+    for inc in report.incidents:
+        if inc.status == "clear":
+            continue
+        cat = inc.category or "unknown"
+        rows.append({
+            "loop": "Slug Loop",
+            "input": inc.inputs.get("title", str(inc.inputs)),
+            "category": cat,
+            "severity": SEVERITY_BY_CATEGORY.get(cat, "low"),
+            "root_cause": inc.root_cause or "—",
+            "status": inc.status,
+        })
+    return {
+        "title": "Failures",
+        "subtitle": "Every fault, classified by the 14-category taxonomy",
+        "taxonomy": report.failure_taxonomy,
+        "rows": rows,
+    }
+
+
+def _view_evaluations() -> Dict[str, Any]:
+    w = _world()
+    suite = w["suite"]
+    guards = [{"name": g.name, "kind": "ward" if g.name.startswith("ward:")
+               else "generated" if g.name.startswith("generated:") else "baseline"}
+              for g in suite.guards]
+    generated = [{"name": g.name, "category": g.category.value, "rationale": g.rationale}
+                 for g in w["generated_evaluators"]]
+    return {
+        "title": "Evaluations",
+        "subtitle": "The guard suite — baseline checks plus evaluators learned from failures",
+        "guards": guards,
+        "generated": generated,
+    }
+
+
+def _view_replay() -> Dict[str, Any]:
+    w = _world()
+    return {
+        "title": "Replay Center",
+        "subtitle": "Capture inputs/context/prompt and reproduce failures exactly",
+        "rows": w["replay"],
+    }
+
+
+def _view_repair() -> Dict[str, Any]:
+    w = _world()
+    report = w["report"]
+    rows = []
+    for inc in report.incidents:
+        if inc.status == "clear":
+            continue
+        rows.append({
+            "input": inc.inputs.get("title", str(inc.inputs)),
+            "status": inc.status,
+            "category": inc.category,
+            "root_cause": inc.root_cause or "—",
+            "ward_id": inc.ward_id,
+            "stages": inc.stages,
+        })
+    dash = report.dashboard
+    return {
+        "title": "Repair Center",
+        "subtitle": "The multi-agent repair pipeline, incident by incident",
+        "stages": ["root-cause", "patch", "replay", "evaluate", "regression", "knowledge"],
+        "rows": rows,
+        "summary": {
+            "repaired": report.repaired,
+            "unresolved": report.unresolved,
+            "repair_rate": dash["repair_rate"],
+        },
+    }
+
+
+def _view_regression() -> Dict[str, Any]:
+    w = _world()
+    cases = w["ledger"].load_wards()
+    rows = [{
+        "case_id": c.case_id,
+        "input": c.inputs.get("title", str(c.inputs)),
+        "root_cause": c.root_cause,
+        "fix": c.mend_summary,
+        "expectation": c.expectation,
+    } for c in cases]
+    return {
+        "title": "Regression Tests",
+        "subtitle": "Each mended fault frozen into a permanent ward",
+        "rows": rows,
+    }
+
+
+def _view_kg() -> Dict[str, Any]:
+    w = _world()
+    return {
+        "title": "Knowledge Graph",
+        "subtitle": "Failure → RootCause → Patch → RegressionTest, Neo4j-ready",
+        "nodes": w["kg"]["nodes"],
+        "edges": w["kg"]["edges"],
+        "cypher": w["kg"]["cypher"],
+    }
+
+
+def _view_prompt() -> Dict[str, Any]:
+    """Prompt Studio = the evolution/A-B engine over real variants."""
+    def buggy(inputs):
+        reset_config()
+        return slugify_agent(inputs)
+
+    def fixed(inputs):
+        CONFIG["fold_accents"] = True
+        CONFIG["expand_ampersand"] = True
+        return slugify_agent(inputs)
+
+    result = ArchitectureSearch().search(
+        [Candidate("prompt v1 (baseline)", buggy),
+         Candidate("prompt v2 (fold+expand)", fixed)],
+        STREAM,
+    )
+    reset_config()
+    return {
+        "title": "Prompt Studio",
+        "subtitle": "A/B prompts & architecture search — winners survive, losers retire",
+        "winner": result.winner.label,
+        "scores": [{"label": s.label, "pass_rate": s.pass_rate, "avg_steps": s.avg_steps}
+                   for s in result.scores],
+    }
+
+
+def _view_agents() -> Dict[str, Any]:
+    return {
+        "title": "Agents",
+        "subtitle": "The agents that run and repair loops",
+        "loop_agents": [
+            {"name": "Planner", "role": "decomposes the task", "status": "ready"},
+            {"name": "Coder", "role": "executes the step", "status": "ready"},
+            {"name": "Reviewer", "role": "critiques the output", "status": "ready"},
+            {"name": "Evaluator", "role": "judges against guards", "status": "ready"},
+        ],
+        "repair_agents": [
+            {"name": "RootCauseAgent", "role": "names the fault + category", "status": "active"},
+            {"name": "PatchAgent", "role": "applies the accepted fix", "status": "active"},
+            {"name": "ReplayAgent", "role": "re-runs exact inputs", "status": "active"},
+            {"name": "EvaluatorAgent", "role": "verifies the replay", "status": "active"},
+            {"name": "RegressionAgent", "role": "freezes the ward", "status": "active"},
+        ],
+    }
+
+
+def _view_datasets() -> Dict[str, Any]:
+    w = _world()
+    report = w["report"]
+    return {
+        "title": "Datasets",
+        "subtitle": "Input streams the platform runs against",
+        "streams": [{
+            "name": "slug-incidents",
+            "size": len(STREAM),
+            "cleared": report.clear,
+            "repaired": report.repaired,
+            "unresolved": report.unresolved,
+            "items": [s.get("title", str(s)) for s in STREAM],
+        }],
+    }
+
+
+def _view_settings() -> Dict[str, Any]:
+    return {
+        "title": "Settings",
+        "subtitle": "Runtime configuration and platform versions",
+        "config": dict(CONFIG),
+        "versions": _versions(),
+    }
+
+
+def _versions() -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for mod in ("loop_os", "keystone", "loop_engineering"):
+        try:
+            out[mod] = __import__(mod).__version__
+        except Exception:
+            out[mod] = "?"
+    return out
+
+
+VIEWS = {
+    "loops": _view_loops,
+    "traces": _view_traces,
+    "failures": _view_failures,
+    "evaluations": _view_evaluations,
+    "replay": _view_replay,
+    "repair": _view_repair,
+    "regression": _view_regression,
+    "kg": _view_kg,
+    "prompt": _view_prompt,
+    "agents": _view_agents,
+    "datasets": _view_datasets,
+    "settings": _view_settings,
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "loop-os-console/0.8"
 
@@ -225,6 +608,17 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self._json(_overview())
             except Exception as exc:  # surface to UI rather than blind 500
+                self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+            return
+        if path.startswith("/api/view/"):
+            name = path[len("/api/view/"):].strip("/")
+            builder = VIEWS.get(name)
+            if builder is None:
+                self._json({"error": f"unknown view: {name}"}, 404)
+                return
+            try:
+                self._json(builder())
+            except Exception as exc:
                 self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
             return
         self._static(path)

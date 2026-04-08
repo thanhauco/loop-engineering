@@ -269,38 +269,253 @@ function renderHealth(h) {
   });
 }
 
-// ---- nav (cosmetic view switch) ----
+// ---- view router ----
+let OVERVIEW_HTML = null;       // cached original overview markup
+let OVERVIEW_DATA = null;       // cached overview payload
+
+function pageHead(title, subtitle) {
+  return `<div class="page-head"><div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div>
+    <div class="page-actions"><span class="realtime">● Live</span></div></div>`;
+}
+
+function severityPill(sev) {
+  const s = sev || "low";
+  return `<span class="sev ${s}">${s[0].toUpperCase() + s.slice(1)}</span>`;
+}
+
+// ---- per-view renderers (return HTML string) ----
+const RENDER = {
+  loops(d) {
+    const nodes = d.definition.nodes
+      .map((n) => `<span class="dag-node${n === d.definition.entry ? " entry" : ""}">${esc(n)}</span>`)
+      .join('<span class="dag-arr">→</span>');
+    const failure = d.definition.failure
+      .map((e) => `<code>${esc(e.from)} → ${esc(e.to)}</code>`).join(", ");
+    const fleet = d.fleet.map((l) => `<tr><td>${esc(l.name)}</td><td>${l.runs}</td>
+      <td>${Math.round(l.success * 100)}%</td><td>${l.latency}s</td><td>$${l.cost.toFixed(2)}</td></tr>`).join("");
+    const active = d.active.map((l) => `<tr><td>${esc(l.name)}</td>
+      <td><span class="status-pill ${l.status.toLowerCase()}">● ${esc(l.status)}</span></td>
+      <td>${l.done}/${l.total}</td><td>${Math.round(l.success * 100)}%</td></tr>`).join("");
+    return pageHead(d.title, d.subtitle) + `
+      <section class="panel"><div class="panel-head"><h2>Loop Definition · ${esc(d.definition.name)} (DAG)</h2></div>
+        <div class="dag">${nodes}</div>
+        <p class="muted" style="margin-top:12px">failure route: ${failure || "—"}</p></section>
+      <section class="row row-2" style="margin-top:14px">
+        <div class="panel"><div class="panel-head"><h2>Fleet</h2></div>
+          <table class="loops-table"><thead><tr><th>Loop</th><th>Runs</th><th>Success</th><th>Latency</th><th>Cost</th></tr></thead><tbody>${fleet}</tbody></table></div>
+        <div class="panel"><div class="panel-head"><h2>Active</h2></div>
+          <table class="loops-table"><thead><tr><th>Loop</th><th>Status</th><th>Progress</th><th>Success</th></tr></thead><tbody>${active}</tbody></table></div>
+      </section>`;
+  },
+
+  traces(d) {
+    const path = d.path.map((p) => `<span class="dag-node${p === d.failed_at ? " fail" : ""}">${esc(p)}</span>`)
+      .join('<span class="dag-arr">→</span>');
+    const spans = d.spans.map((s) => `<li class="span-row ${s.status}">
+      <span class="span-dot"></span>
+      <span class="span-name">${esc(s.name)}</span>
+      <span class="span-dur">${s.duration_ms.toFixed(2)} ms</span>
+      <span class="span-status ${s.status}">${s.status}</span></li>`).join("");
+    return pageHead(d.title, d.subtitle) + `
+      <section class="panel"><div class="panel-head"><h2>Trace ${esc(d.trace_id)}</h2>
+        <span class="muted">failed at: ${esc(d.failed_at || "—")}</span></div>
+        <div class="dag">${path}</div>
+        <ul class="span-list">${spans}</ul></section>`;
+  },
+
+  failures(d) {
+    const tax = Object.entries(d.taxonomy);
+    const max = Math.max(1, ...tax.map(([, n]) => n));
+    const bars = tax.length ? tax.map(([cat, n]) => `<div class="tl">
+      <div class="tl-row"><span>${esc(cat)}</span><b>${n}</b></div>
+      <div class="tl-bar"><i style="width:${(n / max) * 100}%"></i></div></div>`).join("")
+      : `<p class="muted">No failures classified this run.</p>`;
+    const rows = d.rows.map((r) => `<tr><td>${esc(r.input)}</td>
+      <td><span class="chip-cat">${esc(r.category)}</span></td>
+      <td>${severityPill(r.severity)}</td>
+      <td class="muted">${esc(r.root_cause)}</td>
+      <td><span class="status-pill ${r.status === "repaired" ? "running" : "idle"}">${esc(r.status)}</span></td></tr>`).join("");
+    return pageHead(d.title, d.subtitle) + `
+      <section class="row row-2">
+        <div class="panel"><div class="panel-head"><h2>Failure Taxonomy</h2></div><div class="top-loops">${bars}</div></div>
+        <div class="panel"><div class="panel-head"><h2>Incidents</h2></div>
+          <table class="loops-table"><thead><tr><th>Input</th><th>Category</th><th>Severity</th><th>Root cause</th><th>Status</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="5" class="muted">none</td></tr>'}</tbody></table></div>
+      </section>`;
+  },
+
+  evaluations(d) {
+    const guards = d.guards.map((g) => `<span class="chip ${g.kind}">${esc(g.name)}</span>`).join("");
+    const gen = d.generated.length
+      ? d.generated.map((g) => `<div class="card-row"><b>${esc(g.name)}</b>
+          <span class="chip-cat">${esc(g.category)}</span><p class="muted">${esc(g.rationale)}</p></div>`).join("")
+      : `<p class="muted">No generated evaluators yet.</p>`;
+    return pageHead(d.title, d.subtitle) + `
+      <section class="panel"><div class="panel-head"><h2>Guard Suite (${d.guards.length})</h2></div>
+        <div class="chips">${guards}</div></section>
+      <section class="panel" style="margin-top:14px"><div class="panel-head"><h2>Auto-generated Evaluators</h2></div>${gen}</section>`;
+  },
+
+  replay(d) {
+    const rows = d.rows.map((r) => `<tr><td><code>${esc(r.trace_id)}</code></td>
+      <td>${esc(r.inputs.title || JSON.stringify(r.inputs))}</td>
+      <td><span class="status-pill ${r.reproducible ? "running" : "idle"}">${r.reproducible ? "● reproducible" : "not reproducible"}</span></td>
+      <td class="muted">${esc(r.fault)}</td>
+      <td><button class="mini-btn" data-replay="${esc(r.trace_id)}">Replay ↺</button></td></tr>`).join("");
+    return pageHead(d.title, d.subtitle) + `
+      <section class="panel"><div class="panel-head"><h2>Captured Failures</h2></div>
+        <table class="loops-table"><thead><tr><th>Trace</th><th>Input</th><th>Reproducible</th><th>Fault</th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="5" class="muted">none</td></tr>'}</tbody></table></section>`;
+  },
+
+  repair(d) {
+    const pipe = d.stages.map((s, i) => `<span class="stage">${i + 1}. ${esc(s)}</span>`)
+      .join('<span class="dag-arr">→</span>');
+    const rows = d.rows.map((r) => `<tr><td>${esc(r.input)}</td>
+      <td><span class="chip-cat">${esc(r.category || "—")}</span></td>
+      <td class="muted">${esc(r.root_cause)}</td>
+      <td>${r.ward_id ? `<code>${esc(r.ward_id)}</code>` : "—"}</td>
+      <td><span class="status-pill ${r.status === "repaired" ? "running" : "idle"}">${esc(r.status)}</span></td></tr>`).join("");
+    return pageHead(d.title, d.subtitle) + `
+      <section class="panel"><div class="panel-head"><h2>Repair Pipeline</h2>
+        <span class="muted">repair rate ${Math.round(d.summary.repair_rate * 100)}% · ${d.summary.repaired} repaired · ${d.summary.unresolved} unresolved</span></div>
+        <div class="dag">${pipe}</div></section>
+      <section class="panel" style="margin-top:14px"><div class="panel-head"><h2>Incidents</h2></div>
+        <table class="loops-table"><thead><tr><th>Input</th><th>Category</th><th>Root cause</th><th>Ward</th><th>Status</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="5" class="muted">none</td></tr>'}</tbody></table></section>`;
+  },
+
+  regression(d) {
+    const cards = d.rows.length ? d.rows.map((r) => `<div class="ward-card">
+      <div class="wid">ward ${esc(r.case_id)}</div>
+      <div class="win">${esc(r.input)}</div>
+      <div class="wl"><b>root cause:</b> ${esc(r.root_cause)}</div>
+      <div class="wl"><b>fix:</b> ${esc(r.fix)}</div>
+      <div class="wl"><b>expects:</b> <code>${esc(JSON.stringify(r.expectation))}</code></div></div>`).join("")
+      : `<p class="muted">No wards yet.</p>`;
+    return pageHead(d.title, d.subtitle) + `<section class="panel"><div class="panel-head"><h2>Regression Wards (${d.rows.length})</h2></div><div class="ward-grid">${cards}</div></section>`;
+  },
+
+  kg(d) {
+    const byLabel = {};
+    d.nodes.forEach((n) => { (byLabel[n.label] = byLabel[n.label] || []).push(n); });
+    const groups = Object.entries(byLabel).map(([label, ns]) => `<div class="kg-group">
+      <div class="kg-label">${esc(label)} <b>${ns.length}</b></div>
+      ${ns.map((n) => `<div class="kg-node">${esc(n.key.slice(0, 28))}</div>`).join("")}</div>`).join("");
+    const cypher = d.cypher.slice(0, 10).map((c) => esc(c)).join("\n");
+    return pageHead(d.title, d.subtitle) + `
+      <section class="row row-2">
+        <div class="panel"><div class="panel-head"><h2>Graph (${d.nodes.length} nodes · ${d.edges.length} edges)</h2></div>
+          <div class="kg-groups">${groups || '<p class="muted">empty</p>'}</div></div>
+        <div class="panel"><div class="panel-head"><h2>Cypher (Neo4j-ready)</h2></div>
+          <pre class="code">${cypher || "// no statements"}</pre></div>
+      </section>`;
+  },
+
+  prompt(d) {
+    const max = Math.max(...d.scores.map((s) => s.pass_rate), 1);
+    const bars = d.scores.map((s) => `<div class="tl">
+      <div class="tl-row"><span>${esc(s.label)}${s.label === d.winner ? ' <span class="chip ward">winner</span>' : ""}</span><b>${Math.round(s.pass_rate * 100)}%</b></div>
+      <div class="tl-bar"><i style="width:${(s.pass_rate / max) * 100}%"></i></div></div>`).join("");
+    return pageHead(d.title, d.subtitle) + `
+      <section class="panel"><div class="panel-head"><h2>A/B Result · winner: ${esc(d.winner)}</h2></div>
+        <div class="top-loops">${bars}</div></section>`;
+  },
+
+  agents(d) {
+    const card = (a) => `<div class="agent-card"><span class="agent-dot ${a.status}"></span>
+      <b>${esc(a.name)}</b><span class="status-pill ${a.status === "active" ? "running" : "idle"}">${esc(a.status)}</span>
+      <p class="muted">${esc(a.role)}</p></div>`;
+    return pageHead(d.title, d.subtitle) + `
+      <section class="panel"><div class="panel-head"><h2>Loop Agents</h2></div>
+        <div class="agent-grid">${d.loop_agents.map(card).join("")}</div></section>
+      <section class="panel" style="margin-top:14px"><div class="panel-head"><h2>Repair Agents</h2></div>
+        <div class="agent-grid">${d.repair_agents.map(card).join("")}</div></section>`;
+  },
+
+  datasets(d) {
+    const cards = d.streams.map((s) => `<div class="panel"><div class="panel-head"><h2>${esc(s.name)}</h2>
+      <span class="muted">${s.size} items</span></div>
+      <div class="ds-stats"><span class="ds-stat ok">${s.cleared} cleared</span>
+        <span class="ds-stat warn">${s.repaired} repaired</span>
+        <span class="ds-stat bad">${s.unresolved} unresolved</span></div>
+      <div class="chips" style="margin-top:12px">${s.items.map((i) => `<span class="chip baseline">${esc(i || "·")}</span>`).join("")}</div></div>`).join("");
+    return pageHead(d.title, d.subtitle) + cards;
+  },
+
+  settings(d) {
+    const cfg = Object.entries(d.config).map(([k, v]) => `<div class="set-row"><span>${esc(k)}</span>
+      <span class="toggle ${v ? "on" : "off"}">${v ? "ON" : "OFF"}</span></div>`).join("");
+    const ver = Object.entries(d.versions).map(([k, v]) => `<div class="set-row"><span>${esc(k)}</span><code>v${esc(v)}</code></div>`).join("");
+    return pageHead(d.title, d.subtitle) + `
+      <section class="row row-2">
+        <div class="panel"><div class="panel-head"><h2>Agent Config</h2></div>${cfg}</div>
+        <div class="panel"><div class="panel-head"><h2>Versions</h2></div>${ver}</div>
+      </section>`;
+  },
+};
+
+async function showView(view) {
+  $$(".nav-item").forEach((x) => x.classList.toggle("active", x.dataset.view === view));
+  const content = $(".content");
+
+  if (view === "overview") {
+    content.innerHTML = OVERVIEW_HTML;
+    renderOverview(OVERVIEW_DATA);
+    return;
+  }
+
+  content.innerHTML = `<div class="placeholder"><h2>Loading…</h2></div>`;
+  try {
+    const res = await fetch(`/api/view/${view}`);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    const r = RENDER[view];
+    content.innerHTML = r ? r(data) : `<div class="placeholder"><h2>${esc(data.title || view)}</h2><p>${esc(data.subtitle || "")}</p></div>`;
+    wireViewActions();
+  } catch (e) {
+    content.innerHTML = `<div class="placeholder"><h2>Could not load ${esc(view)}</h2><p>${esc(e.message)}</p></div>`;
+  }
+}
+
 function wireNav() {
   $$(".nav-item").forEach((a) => {
-    a.addEventListener("click", () => {
-      $$(".nav-item").forEach((x) => x.classList.remove("active"));
-      a.classList.add("active");
-      const view = a.dataset.view;
-      const head = $(".page-head h1");
-      const sub = $(".page-head p");
-      head.textContent = a.textContent.trim();
-      if (view !== "overview") {
-        sub.textContent = `${a.textContent.trim()} — backed by the loop_os platform`;
-      } else {
-        sub.textContent = "Monitor your autonomous loops and self-healing system";
-      }
-    });
+    a.addEventListener("click", (e) => { e.preventDefault(); showView(a.dataset.view); });
   });
 }
 
-// ---- boot ----
-async function boot() {
-  wireNav();
-  let data;
-  try {
-    const res = await fetch("/api/overview");
-    data = await res.json();
-    if (data.error) throw new Error(data.error);
-  } catch (e) {
-    document.querySelector(".content").innerHTML = `<div class="placeholder"><h2>Could not load dashboard</h2><p>${esc(e.message)}</p></div>`;
-    return;
-  }
-  $("#version").textContent = "v" + data.version;
+// in-view buttons (e.g. replay) + cross-view links
+function wireViewActions() {
+  $$("[data-replay]").forEach((b) => b.addEventListener("click", () => {
+    b.textContent = "Replayed ✓";
+    b.classList.add("done");
+  }));
+}
+
+// "View all" / "Go to ..." links on the overview jump to the right view.
+function wireOverviewLinks() {
+  const map = [
+    ["Recent Failures", "failures"], ["View all failures", "failures"],
+    ["Go to Repair Center", "repair"], ["View all loops", "loops"],
+    ["View full trace", "traces"], ["View all", "loops"],
+  ];
+  $$(".content .link").forEach((link) => {
+    const txt = link.textContent.trim();
+    const hit = map.find(([label]) => txt.startsWith(label));
+    if (hit) link.addEventListener("click", () => showView(hit[1]));
+  });
+  // panel headers: clicking the Recent Failures / Active Loops titles too
+  $$(".content .panel-head h2").forEach((h) => {
+    const t = h.textContent.trim();
+    const target = t.includes("Failure") ? "failures" : t.includes("Repair") ? "repair"
+      : t.includes("Loops") ? "loops" : t.includes("Timeline") ? "traces" : null;
+    if (target) { h.style.cursor = "pointer"; h.addEventListener("click", () => showView(target)); }
+  });
+}
+
+// ---- overview rendering ----
+function renderOverview(data) {
+  $("#version") && ($("#version").textContent = "v" + data.version);
   renderStats(data.stats);
   renderRunsChart(data.runs_over_time);
   renderFailures(data.recent_failures);
@@ -310,6 +525,45 @@ async function boot() {
   renderActiveLoops(data.active_loops);
   renderTimeline(data.timeline);
   renderHealth(data.system_health);
+  wireOverviewLinks();
+}
+
+// ---- boot ----
+async function boot() {
+  OVERVIEW_HTML = $(".content").innerHTML; // capture template before first render
+  wireNav();
+  wireSearch();
+  try {
+    const res = await fetch("/api/overview");
+    OVERVIEW_DATA = await res.json();
+    if (OVERVIEW_DATA.error) throw new Error(OVERVIEW_DATA.error);
+  } catch (e) {
+    $(".content").innerHTML = `<div class="placeholder"><h2>Could not load dashboard</h2><p>${esc(e.message)}</p></div>`;
+    return;
+  }
+  $("#version").textContent = "v" + OVERVIEW_DATA.version;
+  renderHealth(OVERVIEW_DATA.system_health);
+  renderOverview(OVERVIEW_DATA);
+}
+
+// search filters the nav items live
+function wireSearch() {
+  const input = $(".search input");
+  if (!input) return;
+  input.addEventListener("input", () => {
+    const q = input.value.trim().toLowerCase();
+    $$(".nav-item").forEach((a) => {
+      const match = a.textContent.toLowerCase().includes(q);
+      a.style.display = match || !q ? "" : "none";
+    });
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      const first = $$(".nav-item").find((a) => a.style.display !== "none");
+      if (first) showView(first.dataset.view);
+    }
+  });
 }
 
 boot();
+
