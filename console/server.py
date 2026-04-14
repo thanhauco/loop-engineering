@@ -27,7 +27,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List
 
-from keystone import GuardSuite, KnowledgeGraph, Ledger
+from keystone import GuardSuite, KnowledgeGraph, Ledger, WardCase
+from keystone.ward import compile_ward
 
 from examples.slug_agent import CONFIG, SlugAnalyst, reset_config, slugify_agent
 
@@ -47,15 +48,27 @@ from loop_os import (
 STATIC_DIR = Path(__file__).parent / "static"
 
 # The incident stream the platform heals; reused across every view so the
-# console presents one consistent "world".
+# console presents one consistent "world". Deliberately varied and sizeable so
+# the detail views are populated with real, distinct incidents.
 STREAM = [
     {"title": "Hello World"},
     {"title": "Café Mornings"},
     {"title": "Tom & Jerry"},
     {"title": "Crème & Sugar"},
     {"title": "Naïve Façade"},
+    {"title": "Piña Colada Nights"},
+    {"title": "Beyoncé & Jay"},
+    {"title": "Mötley Crüe Tour"},
+    {"title": "Salt & Pepper"},
+    {"title": "Zoë's Résumé"},
+    {"title": "Señor Frog's"},
+    {"title": "Q&A Session"},
+    {"title": "Über Eats Deal"},
+    {"title": "Déjà Vu"},
+    {"title": "Rock & Roll"},
     {"title": "   "},
     {"title": "Already-Fine"},
+    {"title": "Plain Title"},
 ]
 
 # The Loop DSL shown in the Loops / Traces views.
@@ -228,6 +241,13 @@ def _overview() -> Dict[str, Any]:
 # ----------------------------------------------------------------------------
 _WORLD: Dict[str, Any] | None = None
 
+SEVERITY_BY_CATEGORY = {
+    "retrieval": "high", "hallucination": "high", "infrastructure": "high",
+    "tool": "medium", "api": "medium", "reasoning": "medium", "execution": "medium",
+    "cost": "medium", "latency": "low", "prompt": "low", "context": "low",
+    "memory": "low", "planning": "low", "safety": "high", "unknown": "low",
+}
+
 
 def _run_platform() -> Dict[str, Any]:
     reset_config()
@@ -253,41 +273,142 @@ def _run_loop_engine() -> Dict[str, Any]:
     return {"loop": loop, "run": run}
 
 
-def _build_world() -> Dict[str, Any]:
-    pf = _run_platform()
-    platform, report, ledger = pf["platform"], pf["report"], pf["ledger"]
+def _census() -> Dict[str, Any]:
+    """Run every input independently (fresh config each time) so each failing
+    input becomes its own real, classified, replayed, and warded incident.
 
-    # Replay: capture each faulty incident so the Replay view is real.
-    reset_config()
-    replay_engine = ReplayEngine(slugify_agent)
-    replay_rows: List[Dict[str, Any]] = []
+    The platform self-heals globally (once a fault class is fixed, later inputs
+    of that class clear), which is correct but collapses the detail views to a
+    couple of incidents. The census reconstructs the full picture: what each
+    input does *on its own*, with a real diagnosis, replay, and ward per fault.
+    """
     classifier = FailureClassifier()
-    for inc in report.incidents:
-        if inc.status in ("repaired", "unresolved"):
-            run = slugify_agent(dict(inc.inputs))
-            replay_engine.capture(run, context={"retrieved": []}, prompt="slugify: {title}")
-            replay_rows.append({
-                "trace_id": run.run_id[:12],
-                "inputs": inc.inputs,
-                "reproducible": replay_engine.is_reproducible(run.run_id),
-                "fault": (run.faulting_step.fault if run.faulting_step else run.fault) or "",
-            })
+    replay_engine = ReplayEngine(slugify_agent)
+    ledger = Ledger(Path(tempfile.mkdtemp(prefix="loop-os-census-")))
+    kg = KnowledgeGraph()
+    suite = GuardSuite()  # accumulates wards for the Evaluations view
 
-    # Generated evaluators (from real failures).
-    samples = [
-        FailureSample(dict(inc.inputs),
-                      next((s for s in [inc.root_cause] if s), inc.category or "fault"))
-        for inc in report.incidents if inc.status in ("repaired", "unresolved")
-    ]
+    incidents: List[Dict[str, Any]] = []
+    replay_rows: List[Dict[str, Any]] = []
+    samples: List[FailureSample] = []
+    clear = repaired = unresolved = 0
+
+    for inp in STREAM:
+        reset_config()
+        run = slugify_agent(dict(inp))
+        title = inp.get("title", "").strip() or "·"
+
+        probe = GuardSuite()  # baseline NoFaultGuard
+        if probe.clears(run):
+            clear += 1
+            incidents.append({
+                "input": title, "inputs": dict(inp), "status": "clear",
+                "category": None, "severity": "low", "root_cause": None,
+                "ward_id": None, "stages": [], "reproducible": None, "fault": "",
+            })
+            continue
+
+        step = run.faulting_step
+        fault = (step.fault if step else run.fault) or ""
+        cat = classifier.classify(fault).category.value
+        samples.append(FailureSample(dict(inp), fault))
+
+        # Replay capture (real reproducibility check on a fresh config).
+        reset_config()
+        cap = slugify_agent(dict(inp))
+        replay_engine.capture(cap, context={"retrieved": []}, memory={}, prompt="slugify: {title}")
+        reproducible = replay_engine.is_reproducible(cap.run_id)
+        replay_rows.append({
+            "trace_id": cap.run_id[:12], "inputs": dict(inp),
+            "reproducible": reproducible, "fault": fault, "category": cat,
+        })
+
+        # Diagnose + mend + freeze a ward (real pipeline, isolated per input).
+        # Iterate up to 3 passes like the real MendLoop, so faults that need
+        # more than one fix (e.g. accents *and* an ampersand) fully resolve.
+        reset_config()
+        run2 = slugify_agent(dict(inp))
+        analyst = SlugAnalyst()
+        first_diagnosis = None
+        resolved = False
+        for _ in range(3):
+            diagnosis = analyst.diagnose(run2, probe.faults(run2))
+            if diagnosis is None:
+                break
+            if first_diagnosis is None:
+                first_diagnosis = diagnosis
+            diagnosis.apply()
+            run2 = slugify_agent(dict(inp))
+            if GuardSuite().clears(run2):
+                resolved = True
+                break
+
+        if resolved and first_diagnosis is not None:
+            case = WardCase(
+                case_id=cap.run_id[:12], inputs=dict(inp),
+                root_cause=first_diagnosis.root_cause, mend_summary=first_diagnosis.mend_summary,
+                expectation={"slug": run2.result.get("slug") if isinstance(run2.result, dict) else None},
+                source_run_id=cap.run_id,
+            )
+            ledger.add_ward(case)
+            kg.record_mend(case)
+            suite.add(compile_ward(case))
+            repaired += 1
+            incidents.append({
+                "input": title, "inputs": dict(inp), "status": "repaired",
+                "category": cat, "severity": SEVERITY_BY_CATEGORY.get(cat, "low"),
+                "root_cause": first_diagnosis.root_cause, "ward_id": case.case_id,
+                "stages": ["root-cause", "patch", "replay", "evaluate", "regression", "knowledge"],
+                "reproducible": reproducible, "fault": fault,
+            })
+            continue
+
+        unresolved += 1
+        incidents.append({
+            "input": title, "inputs": dict(inp), "status": "unresolved",
+            "category": cat, "severity": SEVERITY_BY_CATEGORY.get(cat, "low"),
+            "root_cause": first_diagnosis.root_cause if first_diagnosis else None,
+            "ward_id": None, "stages": ["root-cause"], "reproducible": reproducible,
+            "fault": fault,
+        })
+
+    reset_config()
+
+    # Generated evaluators from the real failure samples (grouped by category).
     generated = []
     if samples:
         try:
-            generated = platform.factory.create_all(samples)
+            generated = EvaluatorFactory(classifier).create_all(samples)
+            for g in generated:
+                suite.add(g.guard)
         except Exception:
             generated = []
 
-    # Knowledge graph nodes / edges / cypher.
-    kg = platform.knowledge
+    taxonomy: Dict[str, int] = {}
+    for inc in incidents:
+        if inc["category"]:
+            taxonomy[inc["category"]] = taxonomy.get(inc["category"], 0) + 1
+
+    return {
+        "incidents": incidents,
+        "replay": replay_rows,
+        "ledger": ledger,
+        "kg": kg,
+        "suite": suite,
+        "generated": generated,
+        "classifier": classifier,
+        "taxonomy": taxonomy,
+        "totals": {"clear": clear, "repaired": repaired, "unresolved": unresolved,
+                   "total": len(STREAM)},
+    }
+
+
+def _build_world() -> Dict[str, Any]:
+    pf = _run_platform()
+    report = pf["report"]
+
+    census = _census()
+    kg = census["kg"]
     nodes = [{"label": n.label, "key": n.key, "props": dict(n.props)} for n in kg.backend.nodes()]
     edges = [{"rel": e.rel, "src": e.src, "dst": e.dst} for e in kg.backend.edges()]
     cypher = kg.to_cypher()
@@ -296,12 +417,13 @@ def _build_world() -> Dict[str, Any]:
 
     return {
         "report": report,
-        "ledger": ledger,
-        "suite": platform.suite,
-        "replay": replay_rows,
-        "generated_evaluators": generated,
+        "census": census,
+        "ledger": census["ledger"],
+        "suite": census["suite"],
+        "replay": census["replay"],
+        "generated_evaluators": census["generated"],
         "kg": {"nodes": nodes, "edges": edges, "cypher": cypher},
-        "classifier": classifier,
+        "classifier": census["classifier"],
         "loop_engine": le,
     }
 
@@ -311,14 +433,6 @@ def _world() -> Dict[str, Any]:
     if _WORLD is None:
         _WORLD = _build_world()
     return _WORLD
-
-
-SEVERITY_BY_CATEGORY = {
-    "retrieval": "high", "hallucination": "high", "infrastructure": "high",
-    "tool": "medium", "api": "medium", "reasoning": "medium", "execution": "medium",
-    "cost": "medium", "latency": "low", "prompt": "low", "context": "low",
-    "memory": "low", "planning": "low", "safety": "high", "unknown": "low",
-}
 
 
 # ---- per-view builders -----------------------------------------------------
@@ -363,25 +477,23 @@ def _view_traces() -> Dict[str, Any]:
 
 def _view_failures() -> Dict[str, Any]:
     w = _world()
-    report = w["report"]
-    classifier = w["classifier"]
+    census = w["census"]
     rows = []
-    for inc in report.incidents:
-        if inc.status == "clear":
+    for inc in census["incidents"]:
+        if inc["status"] == "clear":
             continue
-        cat = inc.category or "unknown"
         rows.append({
             "loop": "Slug Loop",
-            "input": inc.inputs.get("title", str(inc.inputs)),
-            "category": cat,
-            "severity": SEVERITY_BY_CATEGORY.get(cat, "low"),
-            "root_cause": inc.root_cause or "—",
-            "status": inc.status,
+            "input": inc["input"],
+            "category": inc["category"] or "unknown",
+            "severity": inc["severity"],
+            "root_cause": inc["root_cause"] or "—",
+            "status": inc["status"],
         })
     return {
         "title": "Failures",
         "subtitle": "Every fault, classified by the 14-category taxonomy",
-        "taxonomy": report.failure_taxonomy,
+        "taxonomy": census["taxonomy"],
         "rows": rows,
     }
 
@@ -413,29 +525,30 @@ def _view_replay() -> Dict[str, Any]:
 
 def _view_repair() -> Dict[str, Any]:
     w = _world()
-    report = w["report"]
+    census = w["census"]
     rows = []
-    for inc in report.incidents:
-        if inc.status == "clear":
+    for inc in census["incidents"]:
+        if inc["status"] == "clear":
             continue
         rows.append({
-            "input": inc.inputs.get("title", str(inc.inputs)),
-            "status": inc.status,
-            "category": inc.category,
-            "root_cause": inc.root_cause or "—",
-            "ward_id": inc.ward_id,
-            "stages": inc.stages,
+            "input": inc["input"],
+            "status": inc["status"],
+            "category": inc["category"],
+            "root_cause": inc["root_cause"] or "—",
+            "ward_id": inc["ward_id"],
+            "stages": inc["stages"],
         })
-    dash = report.dashboard
+    t = census["totals"]
+    rate = round(census["totals"]["repaired"] / max(1, t["repaired"] + t["unresolved"]), 2)
     return {
         "title": "Repair Center",
         "subtitle": "The multi-agent repair pipeline, incident by incident",
         "stages": ["root-cause", "patch", "replay", "evaluate", "regression", "knowledge"],
         "rows": rows,
         "summary": {
-            "repaired": report.repaired,
-            "unresolved": report.unresolved,
-            "repair_rate": dash["repair_rate"],
+            "repaired": t["repaired"],
+            "unresolved": t["unresolved"],
+            "repair_rate": rate,
         },
     }
 
@@ -516,16 +629,16 @@ def _view_agents() -> Dict[str, Any]:
 
 def _view_datasets() -> Dict[str, Any]:
     w = _world()
-    report = w["report"]
+    totals = w["census"]["totals"]
     return {
         "title": "Datasets",
         "subtitle": "Input streams the platform runs against",
         "streams": [{
             "name": "slug-incidents",
             "size": len(STREAM),
-            "cleared": report.clear,
-            "repaired": report.repaired,
-            "unresolved": report.unresolved,
+            "cleared": totals["clear"],
+            "repaired": totals["repaired"],
+            "unresolved": totals["unresolved"],
             "items": [s.get("title", str(s)) for s in STREAM],
         }],
     }
