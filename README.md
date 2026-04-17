@@ -195,6 +195,23 @@ timeline, and an active-loops table — all rendered with vanilla JS + inline SV
 python -m console.server        # then open http://localhost:8300
 ```
 
+![Loop Engineering OS console — Overview](docs/images/console-overview.png)
+
+Every nav item is a live view driven by real subsystem data. A few highlights:
+
+| Failures — 14-category taxonomy | Repair Center — multi-agent pipeline |
+| --- | --- |
+| ![Failures](docs/images/console-failures.png) | ![Repair Center](docs/images/console-repair.png) |
+
+| Knowledge Graph — Neo4j-ready | Agents — loop & repair |
+| --- | --- |
+| ![Knowledge Graph](docs/images/console-knowledge-graph.png) | ![Agents](docs/images/console-agents.png) |
+
+The fleet data is ingested through the **real** pipeline: every mock fault is
+classified by the actual `FailureClassifier`, and repaired incidents are recorded
+in a real `KnowledgeGraph` (with generated Cypher) and ledger — so the
+categories, wards, and graph you see are genuinely computed, not hard-coded.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
