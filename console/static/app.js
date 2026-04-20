@@ -324,23 +324,23 @@ const RENDER = {
   },
 
   failures(d) {
-    const tax = Object.entries(d.taxonomy);
+    const tax = Object.entries(d.taxonomy).sort((a, b) => b[1] - a[1]);
     const max = Math.max(1, ...tax.map(([, n]) => n));
-    const bars = tax.length ? tax.map(([cat, n]) => `<div class="tl">
+    const bars = tax.length ? tax.map(([cat, n]) => `<div class="tl filter-cat" data-cat="${esc(cat)}">
       <div class="tl-row"><span>${esc(cat)}</span><b>${n}</b></div>
       <div class="tl-bar"><i style="width:${(n / max) * 100}%"></i></div></div>`).join("")
       : `<p class="muted">No failures classified this run.</p>`;
-    const rows = d.rows.map((r) => `<tr><td>${esc(r.input)}</td>
+    const rows = d.rows.map((r) => `<tr data-cat="${esc(r.category)}"><td>${esc(r.loop || "—")}</td><td>${esc(r.input)}</td>
       <td><span class="chip-cat">${esc(r.category)}</span></td>
       <td>${severityPill(r.severity)}</td>
       <td class="muted">${esc(r.root_cause)}</td>
       <td><span class="status-pill ${r.status === "repaired" ? "running" : "idle"}">${esc(r.status)}</span></td></tr>`).join("");
     return pageHead(d.title, d.subtitle) + `
       <section class="row row-2">
-        <div class="panel"><div class="panel-head"><h2>Failure Taxonomy</h2></div><div class="top-loops">${bars}</div></div>
+        <div class="panel"><div class="panel-head"><h2>Failure Taxonomy</h2><span class="muted">${d.rows.length} incidents · click to filter</span></div><div class="top-loops">${bars}</div></div>
         <div class="panel"><div class="panel-head"><h2>Incidents</h2></div>
-          <table class="loops-table"><thead><tr><th>Input</th><th>Category</th><th>Severity</th><th>Root cause</th><th>Status</th></tr></thead>
-          <tbody>${rows || '<tr><td colspan="5" class="muted">none</td></tr>'}</tbody></table></div>
+          <table class="loops-table"><thead><tr><th>Loop</th><th>Input</th><th>Category</th><th>Severity</th><th>Root cause</th><th>Status</th></tr></thead>
+          <tbody id="failRows">${rows || '<tr><td colspan="6" class="muted">none</td></tr>'}</tbody></table></div>
       </section>`;
   },
 
@@ -358,20 +358,21 @@ const RENDER = {
 
   replay(d) {
     const rows = d.rows.map((r) => `<tr><td><code>${esc(r.trace_id)}</code></td>
-      <td>${esc(r.inputs.title || JSON.stringify(r.inputs))}</td>
+      <td>${esc((r.inputs && (r.inputs.task || r.inputs.title)) || JSON.stringify(r.inputs))}</td>
+      <td><span class="chip-cat">${esc(r.category || "—")}</span></td>
       <td><span class="status-pill ${r.reproducible ? "running" : "idle"}">${r.reproducible ? "● reproducible" : "not reproducible"}</span></td>
       <td class="muted">${esc(r.fault)}</td>
       <td><button class="mini-btn" data-replay="${esc(r.trace_id)}">Replay ↺</button></td></tr>`).join("");
     return pageHead(d.title, d.subtitle) + `
-      <section class="panel"><div class="panel-head"><h2>Captured Failures</h2></div>
-        <table class="loops-table"><thead><tr><th>Trace</th><th>Input</th><th>Reproducible</th><th>Fault</th><th></th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="5" class="muted">none</td></tr>'}</tbody></table></section>`;
+      <section class="panel"><div class="panel-head"><h2>Captured Failures</h2><span class="muted">${d.rows.length} traces</span></div>
+        <table class="loops-table"><thead><tr><th>Trace</th><th>Input</th><th>Category</th><th>Reproducible</th><th>Fault</th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="6" class="muted">none</td></tr>'}</tbody></table></section>`;
   },
 
   repair(d) {
     const pipe = d.stages.map((s, i) => `<span class="stage">${i + 1}. ${esc(s)}</span>`)
       .join('<span class="dag-arr">→</span>');
-    const rows = d.rows.map((r) => `<tr><td>${esc(r.input)}</td>
+    const rows = d.rows.map((r) => `<tr><td>${esc(r.loop || "—")}</td><td>${esc(r.input)}</td>
       <td><span class="chip-cat">${esc(r.category || "—")}</span></td>
       <td class="muted">${esc(r.root_cause)}</td>
       <td>${r.ward_id ? `<code>${esc(r.ward_id)}</code>` : "—"}</td>
@@ -381,8 +382,8 @@ const RENDER = {
         <span class="muted">repair rate ${Math.round(d.summary.repair_rate * 100)}% · ${d.summary.repaired} repaired · ${d.summary.unresolved} unresolved</span></div>
         <div class="dag">${pipe}</div></section>
       <section class="panel" style="margin-top:14px"><div class="panel-head"><h2>Incidents</h2></div>
-        <table class="loops-table"><thead><tr><th>Input</th><th>Category</th><th>Root cause</th><th>Ward</th><th>Status</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="5" class="muted">none</td></tr>'}</tbody></table></section>`;
+        <table class="loops-table"><thead><tr><th>Loop</th><th>Input</th><th>Category</th><th>Root cause</th><th>Ward</th><th>Status</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="6" class="muted">none</td></tr>'}</tbody></table></section>`;
   },
 
   regression(d) {
@@ -489,6 +490,16 @@ function wireViewActions() {
   $$("[data-replay]").forEach((b) => b.addEventListener("click", () => {
     b.textContent = "Replayed ✓";
     b.classList.add("done");
+  }));
+  // Failures: click a taxonomy bar to filter the incident table.
+  let activeCat = null;
+  $$(".filter-cat").forEach((bar) => bar.addEventListener("click", () => {
+    const cat = bar.dataset.cat;
+    activeCat = activeCat === cat ? null : cat;
+    $$(".filter-cat").forEach((b) => b.classList.toggle("sel", b.dataset.cat === activeCat));
+    $$("#failRows tr").forEach((tr) => {
+      tr.style.display = !activeCat || tr.dataset.cat === activeCat ? "" : "none";
+    });
   }));
 }
 

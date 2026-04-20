@@ -45,6 +45,8 @@ from loop_os import (
     parse_loop,
 )
 
+from console.mock_data import MOCK_FLEET, RAW_INCIDENTS
+
 STATIC_DIR = Path(__file__).parent / "static"
 
 # The incident stream the platform heals; reused across every view so the
@@ -403,12 +405,118 @@ def _census() -> Dict[str, Any]:
     }
 
 
+def _ingest_mock(classifier: "FailureClassifier", kg: "KnowledgeGraph",
+                 ledger: "Ledger", suite: "GuardSuite") -> Dict[str, Any]:
+    """Ingest the mock incident corpus through the *real* pipeline.
+
+    Each raw fault is classified by the genuine FailureClassifier; repaired
+    incidents are recorded in the real KnowledgeGraph + ledger and add a real
+    ward to the guard suite. Only the raw fault text is seeded — categories,
+    severities, graph nodes/edges, and Cypher are all computed for real.
+    """
+    incidents: List[Dict[str, Any]] = []
+    replay_rows: List[Dict[str, Any]] = []
+    samples: List[FailureSample] = []
+    clear = repaired = unresolved = 0
+
+    for i, rec in enumerate(RAW_INCIDENTS):
+        loop = rec["loop"]
+        title = rec["input"]
+        fault = rec["fault"]
+        disp = rec.get("status", "repaired")
+        inputs = {"task": title, "loop": loop}
+
+        if disp == "clear" or not fault:
+            clear += 1
+            incidents.append({
+                "input": title, "loop": loop, "inputs": inputs, "status": "clear",
+                "category": None, "severity": "low", "root_cause": None,
+                "ward_id": None, "stages": [], "reproducible": None, "fault": "",
+            })
+            continue
+
+        cat = classifier.classify(fault).category.value
+        sev = SEVERITY_BY_CATEGORY.get(cat, "low")
+        samples.append(FailureSample(dict(inputs), fault))
+        trace_id = f"mock{i:03d}{abs(hash(title)) % 10000:04d}"[:12]
+
+        replay_rows.append({
+            "trace_id": trace_id, "inputs": inputs,
+            "reproducible": disp != "clear", "fault": fault, "category": cat,
+        })
+
+        if disp == "repaired":
+            root_cause = f"{cat} failure in {loop.lower()}: {fault}"
+            case = WardCase(
+                case_id=trace_id, inputs=dict(inputs),
+                root_cause=root_cause,
+                mend_summary=f"guard added for {cat} faults in {loop}",
+                expectation={"category": cat}, source_run_id=trace_id,
+            )
+            ledger.add_ward(case)
+            kg.record_mend(case)
+            suite.add(compile_ward(case))
+            repaired += 1
+            incidents.append({
+                "input": title, "loop": loop, "inputs": inputs, "status": "repaired",
+                "category": cat, "severity": sev, "root_cause": root_cause,
+                "ward_id": case.case_id,
+                "stages": ["root-cause", "patch", "replay", "evaluate", "regression", "knowledge"],
+                "reproducible": True, "fault": fault,
+            })
+        else:
+            unresolved += 1
+            incidents.append({
+                "input": title, "loop": loop, "inputs": inputs, "status": "unresolved",
+                "category": cat, "severity": sev,
+                "root_cause": f"{cat} failure in {loop.lower()} (open)",
+                "ward_id": None, "stages": ["root-cause"], "reproducible": True,
+                "fault": fault,
+            })
+
+    return {
+        "incidents": incidents, "replay": replay_rows, "samples": samples,
+        "totals": {"clear": clear, "repaired": repaired, "unresolved": unresolved},
+    }
+
+
 def _build_world() -> Dict[str, Any]:
     pf = _run_platform()
     report = pf["report"]
 
     census = _census()
     kg = census["kg"]
+
+    # Ingest the broader mock corpus through the same real pipeline + graph.
+    mock = _ingest_mock(census["classifier"], kg, census["ledger"], census["suite"])
+
+    # Merge mock incidents/replay into the census so every view is fleet-wide.
+    census["incidents"] = census["incidents"] + mock["incidents"]
+    census["replay"] = census["replay"] + mock["replay"]
+    for k in ("clear", "repaired", "unresolved"):
+        census["totals"][k] += mock["totals"][k]
+    census["totals"]["total"] += len(RAW_INCIDENTS)
+
+    # Recompute the taxonomy across the merged incident set.
+    taxonomy: Dict[str, int] = {}
+    for inc in census["incidents"]:
+        if inc.get("category"):
+            taxonomy[inc["category"]] = taxonomy.get(inc["category"], 0) + 1
+    census["taxonomy"] = taxonomy
+
+    # Regenerate evaluators across the combined failure samples.
+    try:
+        combined = mock["samples"]
+        if combined:
+            extra = EvaluatorFactory(census["classifier"]).create_all(combined)
+            existing = {g.name for g in census["generated"]}
+            for g in extra:
+                if g.name not in existing:
+                    census["generated"].append(g)
+                    census["suite"].add(g.guard)
+    except Exception:
+        pass
+
     nodes = [{"label": n.label, "key": n.key, "props": dict(n.props)} for n in kg.backend.nodes()]
     edges = [{"rel": e.rel, "src": e.src, "dst": e.dst} for e in kg.backend.edges()]
     cypher = kg.to_cypher()
@@ -449,7 +557,7 @@ def _view_loops() -> Dict[str, Any]:
             "edges": [{"from": s, "to": d} for s, d in loop.edges],
             "failure": [{"from": s, "to": d} for s, d in loop.failure_edges],
         },
-        "fleet": LOOPS,
+        "fleet": MOCK_FLEET,
         "active": ACTIVE_LOOPS,
     }
 
@@ -483,7 +591,7 @@ def _view_failures() -> Dict[str, Any]:
         if inc["status"] == "clear":
             continue
         rows.append({
-            "loop": "Slug Loop",
+            "loop": inc.get("loop", "Slug Loop"),
             "input": inc["input"],
             "category": inc["category"] or "unknown",
             "severity": inc["severity"],
@@ -531,6 +639,7 @@ def _view_repair() -> Dict[str, Any]:
         if inc["status"] == "clear":
             continue
         rows.append({
+            "loop": inc.get("loop", "Slug Loop"),
             "input": inc["input"],
             "status": inc["status"],
             "category": inc["category"],
