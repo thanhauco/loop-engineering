@@ -338,3 +338,9 @@ pre.code { background: #05070b; border: 1px solid var(--line); border-radius: 10
 .mini-btn:hover { background: rgba(91,140,255,0.2); }
 .mini-btn.done { color: var(--mint); border-color: rgba(52,211,153,0.4); background: var(--mint-soft); cursor: default; }
 
+/* clickable taxonomy filter bars */
+.filter-cat { cursor: pointer; border-radius: 8px; padding: 4px 6px; margin: 0 -6px; transition: background 0.15s; }
+.filter-cat:hover { background: rgba(255,255,255,0.03); }
+.filter-cat.sel { background: rgba(91,140,255,0.1); }
+.filter-cat.sel .tl-row span { color: var(--sky); }
+
