@@ -22,18 +22,40 @@ failure  ->  root cause  ->  proposed fix  ->  rerun against the exact inputs th
 
 Every break you debug makes the loop a little harder to break next time.
 
-```mermaid
-flowchart LR
-    A[Agent run] -->|trace| B{Checker}
-    B -->|pass| A
-    B -->|fail| C[Capture trace + inputs]
-    C --> D[Root-cause analysis]
-    D --> E[Propose diff]
-    E -->|human approves| F[Apply fix]
-    F --> G[Rerun exact failing inputs]
-    G -->|still fails| D
-    G -->|passes| H[Lock as regression test]
-    H --> A
+```
+                 trace        fail
+   ┌──────────┐ ──────▶ ╱╲ ──────▶ ┌──────────────────┐
+   │ Agent run│        ╱  ╲        │ Capture trace +  │
+   │          │◀────── ╲  ╱        │ inputs           │
+   └──────────┘  pass   ╲╱ Checker └────────┬─────────┘
+        ▲                                    │
+        │                                    ▼
+        │                          ┌──────────────────┐
+        │                          │ Root-cause       │◀────────┐
+        │                          │ analysis         │         │
+        │                          └────────┬─────────┘         │
+        │                                   │                   │
+        │                                   ▼                   │
+        │                          ┌──────────────────┐         │
+        │                          │ Propose diff     │         │ still fails
+        │                          └────────┬─────────┘         │
+        │                            human  │ approves          │
+        │                                   ▼                   │
+        │                          ┌──────────────────┐         │
+        │                          │ Apply fix        │         │
+        │                          └────────┬─────────┘         │
+        │                                   │                   │
+        │                                   ▼                   │
+        │                          ┌──────────────────┐         │
+        │                          │ Rerun exact      │ ────────┘
+        │                          │ failing inputs   │
+        │                          └────────┬─────────┘
+        │                                   │ passes
+        │                                   ▼
+        │                          ┌──────────────────┐
+        └───────────────────────── │ Lock as          │
+                                    │ regression test  │
+                                    └──────────────────┘
 ```
 
 ## What's here
