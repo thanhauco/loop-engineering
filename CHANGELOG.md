@@ -3,6 +3,32 @@
 All notable changes to this project are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] — 2026-06-09
+
+A batch of capabilities across the backend, a CLI, and the console.
+
+### Added — keystone
+
+- `keystone/export.py` — `wards_to_pytest` (runnable regression suite), `wards_to_csv`, `graph_to_cypher`.
+- `keystone/cli.py` + `python -m keystone` — `check` (CI: non-zero exit on regression) and `export` commands; `keystone` console script.
+- `keystone/sqlite_ledger.py` — `SQLiteLedger`, a durable ledger-compatible store with ward-growth trends.
+- `keystone/alerts.py` — `AlertEngine`/`Alert`: cost-budget, fault-rate, token-spike anomaly, and hallucination alerts over the `Observatory`.
+- `keystone/llm_analyst.py` — `LLMAnalyst`: a model-backed analyst seam (model explains, deterministic code fixes) with an offline fallback and no SDK dependency.
+
+### Added — console
+
+- Live **SSE** stream (`/api/stream`) wired to a "Go Live" button.
+- Server-side **Replay** endpoint + button (before/after).
+- Interactive **force-directed Knowledge Graph** (SVG).
+- **Loop Builder** visual DAG editor (`POST /api/loopbuilder/run`).
+- **Alerts** view and **Loop Builder** view.
+- **Export** buttons (pytest / CSV / Cypher) and global **search** (`/api/search`).
+- Range selector, working cross-view links, and a light/dark **theme** toggle.
+
+### Tests
+
+- +29 tests (now 88): `tests/test_features_v21.py`, `tests/test_console.py`.
+
 ## [2.0.0] — 2026-06-09
 
 **Loop Engineering OS v2 — an Agent Reliability Platform.** A new `loop_os`
