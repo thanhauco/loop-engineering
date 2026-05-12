@@ -234,6 +234,45 @@ classified by the actual `FailureClassifier`, and repaired incidents are recorde
 in a real `KnowledgeGraph` (with generated Cypher) and ledger — so the
 categories, wards, and graph you see are genuinely computed, not hard-coded.
 
+The console is a real control surface — every link, button, and view works:
+
+- **Go Live (SSE)** — streams the platform run incident-by-incident into the timeline.
+- **Interactive Knowledge Graph** — force-directed SVG of `Failure → RootCause → Patch → RegressionTest`.
+- **Replay Center** — the *Replay* button re-runs a captured trace server-side and shows the before/after.
+- **Loop Builder** — drag nodes from the palette to compose a DAG, then run it through the real `LoopEngine`.
+- **Alerts** — cost-budget, fault-rate, token-spike, and hallucination alerts from the `Observatory`.
+- **Export** — download the wards as a runnable **pytest** suite, **CSV**, or **Cypher**.
+- **Global search** — the ⌘K box queries incidents, wards, and traces.
+- **Range selector + light/dark theme** toggle.
+
+## CLI & CI integration
+
+Keystone ships a CLI so your regression net runs in CI with nothing but `pytest`:
+
+```bash
+# Fail the build if any debugged failure regressed:
+keystone check  --ledger .keystone --driver examples.slug_agent:slugify_agent \
+                --reset examples.slug_agent:reset_config
+
+# Emit portable artifacts from the accumulated wards:
+keystone export --ledger .keystone --pytest tests/test_wards.py --csv wards.csv --cypher graph.cypher
+```
+
+`keystone check` replays every stored ward and exits non-zero on regression.
+`keystone export` turns wards into a **runnable pytest suite** (each test locks in
+one real failure), a **CSV**, and **Neo4j Cypher**.
+
+## More backend capabilities
+
+| Capability | Module | What it gives you |
+| --- | --- | --- |
+| Durable history | `keystone/sqlite_ledger.py` | `SQLiteLedger` — ledger-compatible store + ward-growth trends that survive restarts. |
+| Alerts | `keystone/alerts.py` | `AlertEngine` — cost budgets, fault-rate thresholds, token-spike anomalies, hallucination flags. |
+| Model-backed analyst | `keystone/llm_analyst.py` | `LLMAnalyst` — plug any `complete(prompt) -> str`; the model *explains*, deterministic code *fixes*; offline fallback so CI never needs a key. |
+| Export | `keystone/export.py` | `wards_to_pytest` / `wards_to_csv` / `graph_to_cypher`. |
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for ASCII diagrams of the whole stack.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

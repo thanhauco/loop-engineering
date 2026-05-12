@@ -25,7 +25,7 @@ import math
 import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterable, List
 
 from keystone import GuardSuite, KnowledgeGraph, Ledger, WardCase
 from keystone.ward import compile_ward
@@ -762,6 +762,46 @@ def _view_settings() -> Dict[str, Any]:
     }
 
 
+def _view_alerts() -> Dict[str, Any]:
+    """Real alerts computed by the AlertEngine over the platform's Observatory."""
+    from keystone import AlertEngine, Observatory
+
+    obs = Observatory(usd_per_1k_tokens=0.002)
+    reset_config()
+    for inp in STREAM:
+        obs.observe(slugify_agent(dict(inp)))
+    reset_config()
+    engine = AlertEngine(cost_budget_usd=0.0002, fault_rate_threshold=0.2)
+    summary = engine.summary(obs)
+    return {
+        "title": "Alerts",
+        "subtitle": "Cost-budget breaches, fault-rate, spikes, and hallucinations",
+        "observatory": obs.summary(),
+        "count": summary["count"],
+        "by_severity": summary["by_severity"],
+        "alerts": summary["alerts"],
+    }
+
+
+def _view_loopbuilder() -> Dict[str, Any]:
+    """The Loop DSL + a palette so the UI can render/edit the DAG."""
+    w = _world()
+    loop = w["loop_engine"]["loop"]
+    return {
+        "title": "Loop Builder",
+        "subtitle": "Design loops as DAGs — nodes, edges, and failure routes",
+        "definition": {
+            "name": loop.name,
+            "entry": loop.entry,
+            "nodes": loop.nodes,
+            "edges": [{"from": s, "to": d} for s, d in loop.edges],
+            "failure": [{"from": s, "to": d} for s, d in loop.failure_edges],
+        },
+        "palette": ["planner", "researcher", "coder", "critic", "reviewer",
+                    "evaluator", "verifier", "repair"],
+    }
+
+
 def _versions() -> Dict[str, str]:
     out: Dict[str, str] = {}
     for mod in ("loop_os", "keystone", "loop_engineering"):
@@ -785,7 +825,158 @@ VIEWS = {
     "agents": _view_agents,
     "datasets": _view_datasets,
     "settings": _view_settings,
+    "alerts": _view_alerts,
+    "loopbuilder": _view_loopbuilder,
 }
+
+
+def _build_loop_from_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate + execute a user-defined loop spec (Loop Builder run button)."""
+    nodes = [str(n) for n in spec.get("nodes", [])]
+    edges = [(str(e["from"]), str(e["to"])) for e in spec.get("edges", [])]
+    failure = [(str(e["from"]), str(e["to"])) for e in spec.get("failure", [])]
+    fail_node = str(spec.get("fail_node", "")) or (nodes[-1] if nodes else "")
+
+    from loop_os import LoopDefinition
+
+    loop = LoopDefinition(name=str(spec.get("name", "custom_loop")),
+                          nodes=nodes, edges=edges, failure_edges=failure)
+    problems = loop.validate()
+    if problems:
+        return {"error": "; ".join(problems)}
+
+    async def ok(state):
+        return NodeResult(node=state.current, output=f"{state.current} ok")
+
+    async def fail(state):
+        return NodeResult(node=state.current, failed=True, fault="node failed")
+
+    runners = {n: (fail if n == fail_node else ok) for n in nodes}
+    run = LoopEngine(runners).run(loop, task={})
+    return {
+        "name": loop.name,
+        "path": run.path,
+        "failed": run.failed,
+        "failed_at": run.fault_node,
+        "spans": [{"name": s.name, "status": s.status, "duration_ms": s.duration_ms}
+                  for s in run.tracer.flatten()],
+        "failure_route": loop.failure_target(run.fault_node) if run.fault_node else None,
+    }
+
+
+def _replay_trace(trace_id: str) -> Dict[str, Any]:
+    """Server-side replay of a captured trace (Replay Center button)."""
+    w = _world()
+    row = next((r for r in w["replay"] if r["trace_id"] == trace_id), None)
+    if row is None:
+        return {"error": f"unknown trace {trace_id}"}
+    inputs = row["inputs"]
+    reset_config()
+    before = slugify_agent(dict(inputs))
+    before_fault = (before.faulting_step.fault if before.faulting_step else before.fault) or None
+    # apply the known fixes, then replay the exact inputs
+    CONFIG["fold_accents"] = True
+    CONFIG["expand_ampersand"] = True
+    after = slugify_agent(dict(inputs))
+    reset_config()
+    return {
+        "trace_id": trace_id,
+        "inputs": inputs,
+        "before": {"faulted": before.faulted, "fault": before_fault, "result": before.result},
+        "after": {"faulted": after.faulted, "result": after.result},
+        "reproduced": before.faulted,
+        "fixed": not after.faulted,
+    }
+
+
+def _search(query: str) -> Dict[str, Any]:
+    """Global search across incidents, wards, and replay traces."""
+    q = (query or "").strip().lower()
+    w = _world()
+    out: Dict[str, List[Dict[str, Any]]] = {"incidents": [], "wards": [], "traces": []}
+    if not q:
+        return {"query": query, "results": out, "total": 0}
+
+    for inc in w["census"]["incidents"]:
+        hay = " ".join(str(v) for v in (inc.get("input"), inc.get("loop"),
+                       inc.get("category"), inc.get("root_cause"), inc.get("fault"))).lower()
+        if q in hay:
+            out["incidents"].append({"input": inc.get("input"), "loop": inc.get("loop"),
+                                     "category": inc.get("category"), "status": inc["status"]})
+    for c in w["ledger"].load_wards():
+        hay = f"{c.case_id} {c.inputs} {c.root_cause} {c.mend_summary}".lower()
+        if q in hay:
+            out["wards"].append({"case_id": c.case_id,
+                                 "input": c.inputs.get("title") or c.inputs.get("task"),
+                                 "root_cause": c.root_cause})
+    for r in w["replay"]:
+        hay = f"{r['trace_id']} {r['inputs']} {r.get('fault','')} {r.get('category','')}".lower()
+        if q in hay:
+            out["traces"].append({"trace_id": r["trace_id"],
+                                  "input": r["inputs"].get("title") or r["inputs"].get("task"),
+                                  "category": r.get("category")})
+    total = sum(len(v) for v in out.values())
+    return {"query": query, "results": out, "total": total}
+
+
+def _export(kind: str) -> tuple[str, str, str]:
+    """Return (text, content_type, filename) for an export kind."""
+    from keystone import graph_to_cypher, wards_to_csv, wards_to_pytest
+
+    w = _world()
+    cases = w["ledger"].load_wards()
+    if kind == "pytest":
+        text = wards_to_pytest(cases, driver_import="examples.slug_agent",
+                               driver_attr="slugify_agent",
+                               reset_import="examples.slug_agent", reset_attr="reset_config")
+        return text, "text/x-python; charset=utf-8", "test_wards_generated.py"
+    if kind == "csv":
+        return wards_to_csv(cases), "text/csv; charset=utf-8", "wards.csv"
+    if kind == "cypher":
+        from keystone import KnowledgeGraph
+        kg = KnowledgeGraph()
+        for c in cases:
+            kg.record_mend(c)
+        return graph_to_cypher(kg), "text/plain; charset=utf-8", "graph.cypher"
+    raise KeyError(kind)
+
+
+def _stream_events() -> "Iterable[str]":
+    """Generate live SSE events: replay the platform run, emitting per incident."""
+    import time as _t
+
+    w = _world()
+    incidents = w["census"]["incidents"]
+    yield _sse({"type": "start", "total": len(incidents)})
+    repaired = unresolved = cleared = 0
+    for i, inc in enumerate(incidents):
+        if inc["status"] == "clear":
+            cleared += 1
+        elif inc["status"] == "repaired":
+            repaired += 1
+        else:
+            unresolved += 1
+        yield _sse({
+            "type": "incident", "i": i + 1,
+            "input": inc.get("input"), "loop": inc.get("loop", "Slug Loop"),
+            "status": inc["status"], "category": inc.get("category"),
+            "ward_id": inc.get("ward_id"),
+            "totals": {"cleared": cleared, "repaired": repaired, "unresolved": unresolved},
+        })
+        _t.sleep(0.12)
+    yield _sse({"type": "done", "cleared": cleared, "repaired": repaired, "unresolved": unresolved})
+
+
+def _sse(obj: Dict[str, Any]) -> str:
+    return f"data: {json.dumps(obj)}\n\n"
+
+
+def _query_param(query: str, key: str) -> str:
+    from urllib.parse import parse_qs, unquote_plus
+    vals = parse_qs(query).get(key, [])
+    return unquote_plus(vals[0]) if vals else ""
+
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -826,6 +1017,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
+        query = ""
+        if "?" in self.path:
+            query = self.path.split("?", 1)[1]
         if path.startswith("/api/overview"):
             try:
                 self._json(_overview())
@@ -843,7 +1037,69 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
             return
+        if path.startswith("/api/replay/"):
+            trace_id = path[len("/api/replay/"):].strip("/")
+            try:
+                self._json(_replay_trace(trace_id))
+            except Exception as exc:
+                self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+            return
+        if path.startswith("/api/search"):
+            q = _query_param(query, "q")
+            try:
+                self._json(_search(q))
+            except Exception as exc:
+                self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+            return
+        if path.startswith("/api/export/"):
+            kind = path[len("/api/export/"):].strip("/")
+            try:
+                text, ctype, fname = _export(kind)
+            except KeyError:
+                self._json({"error": f"unknown export: {kind}"}, 404)
+                return
+            except Exception as exc:
+                self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+            body = text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path.startswith("/api/stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            try:
+                for chunk in _stream_events():
+                    self.wfile.write(chunk.encode("utf-8"))
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         self._static(path)
+
+    def do_POST(self) -> None:
+        path = self.path.split("?", 1)[0]
+        length = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            data = json.loads(raw or b"{}")
+        except json.JSONDecodeError:
+            self._json({"error": "invalid JSON"}, 400)
+            return
+        if path.startswith("/api/loopbuilder/run"):
+            try:
+                self._json(_build_loop_from_spec(data))
+            except Exception as exc:
+                self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+            return
+        self._json({"error": "not found"}, 404)
 
 
 def main(host: str = "127.0.0.1", port: int = 8300) -> None:
