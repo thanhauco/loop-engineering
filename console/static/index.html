@@ -25,10 +25,12 @@
       <a class="nav-item" data-view="traces"><span class="ni">≣</span>Traces</a>
       <a class="nav-item" data-view="evaluations"><span class="ni">✓</span>Evaluations</a>
       <a class="nav-item" data-view="failures"><span class="ni">⚠</span>Failures</a>
+      <a class="nav-item" data-view="alerts"><span class="ni">🔔</span>Alerts</a>
       <a class="nav-item" data-view="replay"><span class="ni">↺</span>Replay Center</a>
       <a class="nav-item" data-view="repair"><span class="ni">✚</span>Repair Center</a>
       <a class="nav-item" data-view="regression"><span class="ni">⊘</span>Regression Tests</a>
       <a class="nav-item" data-view="kg"><span class="ni">⬡</span>Knowledge Graph</a>
+      <a class="nav-item" data-view="loopbuilder"><span class="ni">▤</span>Loop Builder</a>
       <a class="nav-item" data-view="prompt"><span class="ni">✎</span>Prompt Studio</a>
       <a class="nav-item" data-view="agents"><span class="ni">◍</span>Agents</a>
       <a class="nav-item" data-view="datasets"><span class="ni">▦</span>Datasets</a>
@@ -48,7 +50,7 @@
 
     <div class="sidebar-foot">
       <span id="version">v0.8.0</span>
-      <span class="foot-icons">⌥ ◷ ☾</span>
+      <span class="foot-icons"><span id="themeToggle" title="Toggle theme" style="cursor:pointer">☾</span></span>
     </div>
   </aside>
 
@@ -77,8 +79,8 @@
           <p>Monitor your autonomous loops and self-healing system</p>
         </div>
         <div class="page-actions">
-          <span class="realtime">● Realtime</span>
-          <span class="range">Last 24h ▾</span>
+          <button class="realtime" id="liveBtn" title="Stream the platform run live">● Go Live</button>
+          <span class="range" id="rangeSel" data-range="24h">Last 24h ▾</span>
         </div>
       </div>
 

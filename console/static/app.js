@@ -394,24 +394,63 @@ const RENDER = {
       <div class="wl"><b>fix:</b> ${esc(r.fix)}</div>
       <div class="wl"><b>expects:</b> <code>${esc(JSON.stringify(r.expectation))}</code></div></div>`).join("")
       : `<p class="muted">No wards yet.</p>`;
-    return pageHead(d.title, d.subtitle) + `<section class="panel"><div class="panel-head"><h2>Regression Wards (${d.rows.length})</h2></div><div class="ward-grid">${cards}</div></section>`;
+    return pageHead(d.title, d.subtitle) + `
+      <section class="panel"><div class="panel-head"><h2>Regression Wards (${d.rows.length})</h2>
+        <span class="export-bar">
+          <a class="mini-btn" href="/api/export/pytest" download>⬇ pytest</a>
+          <a class="mini-btn" href="/api/export/csv" download>⬇ CSV</a>
+          <a class="mini-btn" href="/api/export/cypher" download>⬇ Cypher</a>
+        </span></div><div class="ward-grid">${cards}</div></section>`;
   },
 
   kg(d) {
-    const byLabel = {};
-    d.nodes.forEach((n) => { (byLabel[n.label] = byLabel[n.label] || []).push(n); });
-    const groups = Object.entries(byLabel).map(([label, ns]) => `<div class="kg-group">
-      <div class="kg-label">${esc(label)} <b>${ns.length}</b></div>
-      ${ns.map((n) => `<div class="kg-node">${esc(n.key.slice(0, 28))}</div>`).join("")}</div>`).join("");
-    const cypher = d.cypher.slice(0, 10).map((c) => esc(c)).join("\n");
+    const cypher = d.cypher.slice(0, 12).map((c) => esc(c)).join("\n");
     return pageHead(d.title, d.subtitle) + `
-      <section class="row row-2">
-        <div class="panel"><div class="panel-head"><h2>Graph (${d.nodes.length} nodes · ${d.edges.length} edges)</h2></div>
-          <div class="kg-groups">${groups || '<p class="muted">empty</p>'}</div></div>
-        <div class="panel"><div class="panel-head"><h2>Cypher (Neo4j-ready)</h2></div>
-          <pre class="code">${cypher || "// no statements"}</pre></div>
-      </section>`;
+      <section class="panel"><div class="panel-head"><h2>Graph (${d.nodes.length} nodes · ${d.edges.length} edges)</h2>
+        <a class="mini-btn" href="/api/export/cypher" download>⬇ Cypher</a></div>
+        <svg id="kgCanvas" class="kg-canvas" viewBox="0 0 760 420"></svg>
+        <p class="muted" style="margin-top:8px">Failure → RootCause → Patch → RegressionTest · drag to explore</p></section>
+      <section class="panel" style="margin-top:14px"><div class="panel-head"><h2>Cypher (Neo4j-ready)</h2></div>
+        <pre class="code">${cypher || "// no statements"}</pre></section>`;
   },
+
+  alerts(d) {
+    const sev = d.by_severity || {};
+    const chips = `<span class="ds-stat bad">${sev.high || 0} high</span>
+      <span class="ds-stat warn">${sev.medium || 0} medium</span>
+      <span class="ds-stat ok">${sev.low || 0} low</span>`;
+    const rows = d.alerts.length ? d.alerts.map((a) => `<div class="alert-row sev-${a.severity}">
+      <span class="alert-kind">${esc(a.kind)}</span>
+      <span class="alert-msg">${esc(a.message)}</span>
+      <span class="sev ${a.severity}">${a.severity}</span></div>`).join("")
+      : `<p class="muted">No alerts — all within budget and thresholds.</p>`;
+    const o = d.observatory || {};
+    return pageHead(d.title, d.subtitle) + `
+      <section class="stat-grid" style="grid-template-columns:repeat(4,1fr)">
+        <div class="stat-card"><div class="sc-label">Alerts</div><div class="sc-value">${d.count}</div></div>
+        <div class="stat-card"><div class="sc-label">Fault rate</div><div class="sc-value">${Math.round((o.fault_rate || 0) * 100)}%</div></div>
+        <div class="stat-card"><div class="sc-label">Est. cost</div><div class="sc-value">$${(o.total_cost_usd || 0).toFixed(4)}</div></div>
+        <div class="stat-card"><div class="sc-label">Tokens</div><div class="sc-value">${o.total_tokens || 0}</div></div>
+      </section>
+      <section class="panel" style="margin-top:14px"><div class="panel-head"><h2>Active Alerts</h2><span>${chips}</span></div>
+        <div class="alert-list">${rows}</div></section>`;
+  },
+
+  loopbuilder(d) {
+    const def = d.definition;
+    const nodes = def.nodes.map((n) => `<span class="dag-node${n === def.entry ? " entry" : ""}" data-node="${esc(n)}">${esc(n)}</span>`)
+      .join('<span class="dag-arr">→</span>');
+    const palette = d.palette.map((p) => `<span class="palette-chip" data-add="${esc(p)}">+ ${esc(p)}</span>`).join("");
+    return pageHead(d.title, d.subtitle) + `
+      <section class="panel"><div class="panel-head"><h2>Loop · ${esc(def.name)}</h2>
+        <button class="mini-btn" id="runLoopBtn">▶ Run loop</button></div>
+        <div class="dag" id="loopDag">${nodes}</div>
+        <p class="muted" style="margin-top:10px">failure route: ${def.failure.map((e) => `<code>${esc(e.from)} → ${esc(e.to)}</code>`).join(", ") || "—"}</p>
+        <div class="palette">${palette}</div>
+        <div id="loopResult" class="loop-result"></div></section>`;
+  },
+
+  kg_OLD_REMOVED(d) { return ""; },
 
   prompt(d) {
     const max = Math.max(...d.scores.map((s) => s.pass_rate), 1);
@@ -474,6 +513,8 @@ async function showView(view) {
     const r = RENDER[view];
     content.innerHTML = r ? r(data) : `<div class="placeholder"><h2>${esc(data.title || view)}</h2><p>${esc(data.subtitle || "")}</p></div>`;
     wireViewActions();
+    if (view === "kg") renderKgGraph(data);
+    if (view === "loopbuilder") wireLoopBuilder(data);
   } catch (e) {
     content.innerHTML = `<div class="placeholder"><h2>Could not load ${esc(view)}</h2><p>${esc(e.message)}</p></div>`;
   }
@@ -487,9 +528,28 @@ function wireNav() {
 
 // in-view buttons (e.g. replay) + cross-view links
 function wireViewActions() {
-  $$("[data-replay]").forEach((b) => b.addEventListener("click", () => {
-    b.textContent = "Replayed ✓";
-    b.classList.add("done");
+  // Replay Center: real server-side replay with before/after.
+  $$("[data-replay]").forEach((b) => b.addEventListener("click", async () => {
+    const id = b.dataset.replay;
+    b.textContent = "Replaying…";
+    b.disabled = true;
+    try {
+      const res = await fetch(`/api/replay/${id}`);
+      const r = await res.json();
+      if (r.error) throw new Error(r.error);
+      b.textContent = r.fixed ? "Fixed ✓" : (r.reproduced ? "Reproduced" : "Clean");
+      b.classList.add("done");
+      const row = b.closest("tr");
+      if (row) {
+        const cell = document.createElement("div");
+        cell.className = "replay-detail";
+        cell.innerHTML = `before: <code>${esc(r.before.fault || "ok")}</code> → after: <code>${esc(JSON.stringify(r.after.result))}</code>`;
+        b.appendChild(cell);
+      }
+    } catch (e) {
+      b.textContent = "Error";
+      toast(e.message);
+    }
   }));
   // Failures: click a taxonomy bar to filter the incident table.
   let activeCat = null;
@@ -501,6 +561,115 @@ function wireViewActions() {
       tr.style.display = !activeCat || tr.dataset.cat === activeCat ? "" : "none";
     });
   }));
+}
+
+// ---- interactive knowledge graph (force-directed) ----
+function renderKgGraph(data) {
+  const svg = $("#kgCanvas");
+  if (!svg) return;
+  const W = 760, H = 420;
+  const COLORS = { Failure: "#f4607d", RootCause: "#f0a44a", Patch: "#5b8cff", RegressionTest: "#34d399" };
+  // limit for legibility
+  const nodes = data.nodes.slice(0, 40).map((n, i) => ({
+    id: n.label + ":" + n.key, label: n.label,
+    x: W / 2 + Math.cos(i) * 120 + (Math.random() - 0.5) * 80,
+    y: H / 2 + Math.sin(i) * 90 + (Math.random() - 0.5) * 80,
+    vx: 0, vy: 0,
+  }));
+  const idx = new Map(nodes.map((n, i) => [n.id, i]));
+  const links = data.edges.filter((e) => idx.has(e.src) && idx.has(e.dst))
+    .map((e) => ({ s: idx.get(e.src), t: idx.get(e.dst), rel: e.rel }));
+
+  // simple force simulation
+  for (let iter = 0; iter < 120; iter++) {
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        let dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y;
+        let d2 = dx * dx + dy * dy + 0.01;
+        let f = 900 / d2;
+        let d = Math.sqrt(d2);
+        nodes[i].vx += (dx / d) * f; nodes[i].vy += (dy / d) * f;
+        nodes[j].vx -= (dx / d) * f; nodes[j].vy -= (dy / d) * f;
+      }
+    }
+    links.forEach((l) => {
+      let a = nodes[l.s], b = nodes[l.t];
+      let dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) + 0.01;
+      let f = (d - 70) * 0.02;
+      a.vx += (dx / d) * f; a.vy += (dy / d) * f;
+      b.vx -= (dx / d) * f; b.vy -= (dy / d) * f;
+    });
+    nodes.forEach((n) => {
+      n.x += Math.max(-6, Math.min(6, n.vx)); n.y += Math.max(-6, Math.min(6, n.vy));
+      n.vx *= 0.85; n.vy *= 0.85;
+      n.x = Math.max(20, Math.min(W - 20, n.x)); n.y = Math.max(20, Math.min(H - 20, n.y));
+    });
+  }
+
+  let html = "";
+  links.forEach((l) => {
+    const a = nodes[l.s], b = nodes[l.t];
+    html += `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#2a3340" stroke-width="1"/>`;
+  });
+  nodes.forEach((n) => {
+    const c = COLORS[n.label] || "#888";
+    html += `<circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="6" fill="${c}"><title>${esc(n.id)}</title></circle>`;
+  });
+  // legend
+  let lx = 14;
+  Object.entries(COLORS).forEach(([label, c]) => {
+    html += `<circle cx="${lx}" cy="14" r="5" fill="${c}"/><text x="${lx + 10}" y="18" fill="#8b97a8" font-size="11">${label}</text>`;
+    lx += 30 + label.length * 7;
+  });
+  svg.innerHTML = html;
+}
+
+// ---- loop builder ----
+function wireLoopBuilder(data) {
+  const def = data.definition;
+  let nodes = [...def.nodes];
+  const dag = $("#loopDag");
+
+  $$(".palette-chip").forEach((chip) => chip.addEventListener("click", () => {
+    const n = chip.dataset.add + (nodes.includes(chip.dataset.add) ? "_" + nodes.length : "");
+    nodes.push(n);
+    redraw();
+  }));
+
+  function redraw() {
+    dag.innerHTML = nodes.map((n, i) =>
+      `<span class="dag-node${i === 0 ? " entry" : ""}">${esc(n)}</span>`
+    ).join('<span class="dag-arr">→</span>');
+  }
+
+  const runBtn = $("#runLoopBtn");
+  if (runBtn) runBtn.addEventListener("click", async () => {
+    const edges = [];
+    for (let i = 0; i < nodes.length - 1; i++) edges.push({ from: nodes[i], to: nodes[i + 1] });
+    const spec = {
+      name: def.name, nodes,
+      edges,
+      failure: [{ from: nodes[nodes.length - 1], to: "repair" }],
+      fail_node: nodes[nodes.length - 1],
+    };
+    runBtn.textContent = "Running…";
+    try {
+      const res = await fetch("/api/loopbuilder/run", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spec),
+      });
+      const r = await res.json();
+      if (r.error) throw new Error(r.error);
+      $("#loopResult").innerHTML = `<div class="loop-out">
+        <b>path:</b> ${r.path.map(esc).join(" → ")}<br/>
+        <b>failed at:</b> ${esc(r.failed_at || "—")} · <b>route:</b> ${esc(r.failure_route || "—")}
+        <div class="spans-inline">${r.spans.map((s) => `<span class="step">${esc(s.name)} · ${s.duration_ms.toFixed(2)}ms</span>`).join("")}</div></div>`;
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      runBtn.textContent = "▶ Run loop";
+    }
+  });
 }
 
 // "View all" / "Go to ..." links on the overview jump to the right view.
@@ -555,9 +724,10 @@ async function boot() {
   $("#version").textContent = "v" + OVERVIEW_DATA.version;
   renderHealth(OVERVIEW_DATA.system_health);
   renderOverview(OVERVIEW_DATA);
+  wireExtras();
 }
 
-// search filters the nav items live
+// search now queries the backend (incidents/wards/traces) on Enter.
 function wireSearch() {
   const input = $(".search input");
   if (!input) return;
@@ -568,12 +738,91 @@ function wireSearch() {
       a.style.display = match || !q ? "" : "none";
     });
   });
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      const first = $$(".nav-item").find((a) => a.style.display !== "none");
-      if (first) showView(first.dataset.view);
-    }
+  input.addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter") return;
+    const q = input.value.trim();
+    if (!q) return;
+    // First try a global content search; fall back to nav navigation.
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      if (data.total > 0) { renderSearchResults(data); return; }
+    } catch {}
+    const first = $$(".nav-item").find((a) => a.style.display !== "none");
+    if (first) showView(first.dataset.view);
   });
+}
+
+function renderSearchResults(data) {
+  $$(".nav-item").forEach((x) => x.classList.remove("active"));
+  const r = data.results;
+  const sect = (title, count, rows) => count
+    ? `<div class="panel" style="margin-top:14px"><div class="panel-head"><h2>${title} (${count})</h2></div>${rows}</div>` : "";
+  const inc = r.incidents.map((i) => `<div class="card-row"><b>${esc(i.input)}</b> <span class="chip-cat">${esc(i.category || "—")}</span> <span class="muted">${esc(i.loop || "")} · ${esc(i.status)}</span></div>`).join("");
+  const wards = r.wards.map((w) => `<div class="card-row"><code>${esc(w.case_id)}</code> ${esc(w.input || "")} <span class="muted">${esc(w.root_cause || "")}</span></div>`).join("");
+  const traces = r.traces.map((t) => `<div class="card-row"><code>${esc(t.trace_id)}</code> ${esc(t.input || "")} <span class="chip-cat">${esc(t.category || "—")}</span></div>`).join("");
+  $(".content").innerHTML = pageHead(`Search: "${data.query}"`, `${data.total} matches across incidents, wards, and traces`) +
+    (sect("Incidents", r.incidents.length, inc) + sect("Wards", r.wards.length, wards) + sect("Traces", r.traces.length, traces) || `<div class="placeholder"><h2>No matches</h2></div>`);
+}
+
+// Go-Live (SSE), range selector, theme toggle.
+let _liveSource = null;
+function wireExtras() {
+  const liveBtn = $("#liveBtn");
+  if (liveBtn) liveBtn.addEventListener("click", () => {
+    if (_liveSource) { _liveSource.close(); _liveSource = null; liveBtn.textContent = "● Go Live"; liveBtn.classList.remove("on"); return; }
+    showView("overview");
+    liveBtn.textContent = "■ Stop"; liveBtn.classList.add("on");
+    const es = new EventSource("/api/stream");
+    _liveSource = es;
+    es.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.type === "incident") {
+        $("#statTotal") && ($("#statTotal").textContent = m.i);
+        flashTimeline(m);
+      } else if (m.type === "done") {
+        es.close(); _liveSource = null; liveBtn.textContent = "● Go Live"; liveBtn.classList.remove("on");
+        toast(`Live run done: ${m.repaired} repaired, ${m.unresolved} unresolved`);
+      }
+    };
+    es.onerror = () => { es.close(); _liveSource = null; liveBtn.textContent = "● Go Live"; liveBtn.classList.remove("on"); };
+  });
+
+  const range = $("#rangeSel");
+  if (range) range.addEventListener("click", () => {
+    const opts = ["1h", "24h", "7d", "30d"];
+    const cur = range.dataset.range || "24h";
+    const next = opts[(opts.indexOf(cur) + 1) % opts.length];
+    range.dataset.range = next;
+    const label = { "1h": "Last hour", "24h": "Last 24h", "7d": "Last 7 days", "30d": "Last 30 days" }[next];
+    range.textContent = label + " ▾";
+    toast(`Range: ${label}`);
+  });
+
+  const theme = $("#themeToggle");
+  if (theme) {
+    const saved = localStorage.getItem("loopos-theme");
+    if (saved === "light") document.body.classList.add("light");
+    theme.addEventListener("click", () => {
+      document.body.classList.toggle("light");
+      const t = document.body.classList.contains("light") ? "light" : "dark";
+      localStorage.setItem("loopos-theme", t);
+      theme.textContent = t === "light" ? "☀" : "☾";
+    });
+  }
+}
+
+function flashTimeline(m) {
+  const tl = $("#timeline");
+  if (!tl) return;
+  const li = document.createElement("li");
+  li.className = "te";
+  const kind = m.status === "repaired" ? "repair" : m.status === "unresolved" ? "error" : "ok";
+  li.innerHTML = `<span class="te-dot ${kind}"></span><div class="te-main">
+    <div class="te-top"><span class="te-agent">${esc(m.input)}</span><span class="te-detail">${esc(m.status)}${m.ward_id ? " · " + esc(m.ward_id) : ""}</span></div>
+    <span class="te-time">${esc(m.loop || "")}</span></div>`;
+  tl.insertBefore(li, tl.firstChild);
+  while (tl.children.length > 8) tl.removeChild(tl.lastChild);
 }
 
 boot();
