@@ -344,3 +344,41 @@ pre.code { background: #05070b; border: 1px solid var(--line); border-radius: 10
 .filter-cat.sel { background: rgba(91,140,255,0.1); }
 .filter-cat.sel .tl-row span { color: var(--sky); }
 
+/* export bar */
+.export-bar { display: inline-flex; gap: 8px; }
+.export-bar .mini-btn { text-decoration: none; }
+
+/* interactive knowledge graph */
+.kg-canvas { width: 100%; height: 420px; display: block; background: #05070b; border: 1px solid var(--line); border-radius: 12px; }
+.kg-canvas circle { cursor: pointer; transition: r 0.1s; }
+.kg-canvas circle:hover { r: 9; }
+
+/* alerts */
+.alert-list { display: flex; flex-direction: column; gap: 8px; }
+.alert-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); border-left: 3px solid var(--faint); }
+.alert-row.sev-high { border-left-color: var(--rose); }
+.alert-row.sev-medium { border-left-color: var(--amber); }
+.alert-row.sev-low { border-left-color: var(--sky); }
+.alert-kind { font-family: var(--mono); font-size: 11px; color: var(--muted); min-width: 96px; }
+.alert-msg { flex: 1; font-size: 12.5px; }
+
+/* loop builder */
+.palette { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.palette-chip { font-size: 12px; padding: 6px 12px; border-radius: 999px; border: 1px dashed var(--line-2); color: var(--muted); cursor: pointer; transition: all 0.15s; }
+.palette-chip:hover { border-color: var(--mint); color: var(--mint); }
+.loop-result { margin-top: 16px; }
+.loop-out { padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); font-size: 12.5px; line-height: 1.8; }
+.spans-inline { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.replay-detail { font-size: 11px; color: var(--muted); margin-top: 6px; }
+.realtime.on { background: rgba(244,96,125,0.15); color: var(--rose); border-color: rgba(244,96,125,0.3); }
+button.realtime { font-family: inherit; cursor: pointer; }
+
+/* light theme */
+body.light {
+  --bg: #f4f6fb; --bg-2: #ffffff; --panel: #ffffff; --panel-2: #f0f3f9;
+  --line: #e1e6ef; --line-2: #d4dae6; --text: #1a2230; --muted: #5b6675; --faint: #8b97a8;
+}
+body.light .mesh { opacity: 0.5; }
+body.light .kg-canvas { background: #f0f3f9; }
+body.light pre.code { background: #f0f3f9; color: #334; }
+
