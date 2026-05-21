@@ -35,14 +35,18 @@ Subsystems (the self-healing agent operating system)
 from .diagnose import Analyst, Diagnosis
 from .engine import Engine, EngineReport, RunReport
 from .evolution import EvolutionEngine, EvolutionResult, Score, Variant
+from .export import graph_to_cypher, wards_to_csv, wards_to_pytest
 from .graph import END, WorkflowGraph, build_repair_workflow
 from .guard import Guard, GuardSuite, NoFaultGuard, PredicateGuard, Verdict
 from .knowledge import Edge, InMemoryGraph, KnowledgeGraph, Neo4jGraph, Node
 from .learning import LearningEngine, Pattern
 from .ledger import Ledger, WardCase
 from .mend import MendLoop, MendOutcome, always_accept
+from .llm_analyst import CompleteFn, LLMAnalyst
 from .observe import Observatory, RunMetrics
+from .alerts import Alert, AlertEngine
 from .os import OSReport, SelfHealingOS
+from .sqlite_ledger import SQLiteLedger
 from .pipeline import LoopContext, LoopStack
 from .run import RunRecord, Step
 from .tracing import FanoutSink, MemorySink, NullSink, OpikSink, TraceSink
@@ -94,6 +98,18 @@ __all__ = [
     "LoopContext",
     "SelfHealingOS",
     "OSReport",
+    # export
+    "wards_to_pytest",
+    "wards_to_csv",
+    "graph_to_cypher",
+    # persistence
+    "SQLiteLedger",
+    # alerts
+    "AlertEngine",
+    "Alert",
+    # analyst seam
+    "LLMAnalyst",
+    "CompleteFn",
 ]
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
