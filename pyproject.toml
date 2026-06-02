@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loop-engineering"
-version = "2.0.0"
+version = "2.1.0"
 description = "Loop Engineering OS: a self-healing Agent Reliability Platform (loop_os) on the Keystone self-healing agent loop."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -12,6 +12,9 @@ license = { text = "Apache-2.0" }
 authors = [{ name = "loop-engineering contributors" }]
 keywords = ["agents", "loop-engineering", "self-healing", "reliability", "observability", "regression", "harness", "autonomous"]
 dependencies = []
+
+[project.scripts]
+keystone = "keystone.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
