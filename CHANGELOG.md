@@ -3,6 +3,20 @@
 All notable changes to this project are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] — 2026-06-09
+
+Live backends and per-loop drill-down.
+
+### Added
+
+- `Neo4jGraph.connect(uri, user, password)` — write the failure knowledge graph
+  to a real Neo4j database (import-guarded; optional `[neo4j]` extra).
+- `OpikSink.connect(project_name=...)` — ship run/fault/mend events to Comet Opik
+  (import-guarded; optional `[opik]` extra).
+- Console **per-loop drill-down**: `/api/loop/<name>` + clickable fleet rows show a
+  loop's health, failure taxonomy, and incidents.
+- +6 tests (now 94), covering the connect guards and the drill-down.
+
 ## [2.1.0] — 2026-06-09
 
 A batch of capabilities across the backend, a CLI, and the console.

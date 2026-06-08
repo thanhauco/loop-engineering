@@ -243,6 +243,7 @@ The console is a real control surface — every link, button, and view works:
 - **Alerts** — cost-budget, fault-rate, token-spike, and hallucination alerts from the `Observatory`.
 - **Export** — download the wards as a runnable **pytest** suite, **CSV**, or **Cypher**.
 - **Global search** — the ⌘K box queries incidents, wards, and traces.
+- **Per-loop drill-down** — click any loop in the fleet table for its health, taxonomy, and incidents.
 - **Range selector + light/dark theme** toggle.
 
 ## CLI & CI integration
@@ -270,6 +271,8 @@ one real failure), a **CSV**, and **Neo4j Cypher**.
 | Alerts | `keystone/alerts.py` | `AlertEngine` — cost budgets, fault-rate thresholds, token-spike anomalies, hallucination flags. |
 | Model-backed analyst | `keystone/llm_analyst.py` | `LLMAnalyst` — plug any `complete(prompt) -> str`; the model *explains*, deterministic code *fixes*; offline fallback so CI never needs a key. |
 | Export | `keystone/export.py` | `wards_to_pytest` / `wards_to_csv` / `graph_to_cypher`. |
+| Live Neo4j | `keystone/knowledge.py` | `Neo4jGraph.connect(uri, user, pw)` writes the failure graph to a real Neo4j (optional `pip install loop-engineering[neo4j]`). |
+| Live Opik | `keystone/tracing.py` | `OpikSink.connect(project_name=...)` ships run/fault/mend events to Comet Opik (optional `pip install loop-engineering[opik]`). |
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for ASCII diagrams of the whole stack.
 
