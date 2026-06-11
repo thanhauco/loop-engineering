@@ -919,6 +919,52 @@ def _search(query: str) -> Dict[str, Any]:
     return {"query": query, "results": out, "total": total}
 
 
+def _loop_detail(name: str) -> Dict[str, Any]:
+    """Drill-down for a single loop: fleet stats + its incidents + taxonomy."""
+    w = _world()
+    fleet = next((l for l in MOCK_FLEET if l["name"].lower() == name.lower()), None)
+    incidents = [inc for inc in w["census"]["incidents"]
+                 if (inc.get("loop") or "Slug Loop").lower() == name.lower()]
+    taxonomy: Dict[str, int] = {}
+    repaired = unresolved = 0
+    rows = []
+    for inc in incidents:
+        if inc["status"] == "clear":
+            continue
+        cat = inc.get("category") or "unknown"
+        taxonomy[cat] = taxonomy.get(cat, 0) + 1
+        if inc["status"] == "repaired":
+            repaired += 1
+        else:
+            unresolved += 1
+        rows.append({
+            "input": inc["input"], "category": cat, "severity": inc["severity"],
+            "root_cause": inc["root_cause"] or "—", "ward_id": inc.get("ward_id"),
+            "status": inc["status"],
+        })
+    if fleet is None and not rows:
+        return {"error": f"unknown loop: {name}"}
+    return {
+        "title": fleet["name"] if fleet else name,
+        "subtitle": "Per-loop drill-down — health, incidents, and taxonomy",
+        "fleet": fleet or {"name": name, "runs": len(incidents), "success": 0.0,
+                           "latency": 0.0, "cost": 0.0},
+        "incident_count": len(rows),
+        "repaired": repaired,
+        "unresolved": unresolved,
+        "taxonomy": taxonomy,
+        "rows": rows,
+    }
+
+
+def _loop_names() -> List[str]:
+    w = _world()
+    names = {l["name"] for l in MOCK_FLEET}
+    for inc in w["census"]["incidents"]:
+        names.add(inc.get("loop") or "Slug Loop")
+    return sorted(names)
+
+
 def _export(kind: str) -> tuple[str, str, str]:
     """Return (text, content_type, filename) for an export kind."""
     from keystone import graph_to_cypher, wards_to_csv, wards_to_pytest
@@ -1041,6 +1087,14 @@ class Handler(BaseHTTPRequestHandler):
             trace_id = path[len("/api/replay/"):].strip("/")
             try:
                 self._json(_replay_trace(trace_id))
+            except Exception as exc:
+                self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+            return
+        if path.startswith("/api/loop/"):
+            name = path[len("/api/loop/"):].strip("/")
+            from urllib.parse import unquote
+            try:
+                self._json(_loop_detail(unquote(name)))
             except Exception as exc:
                 self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
             return

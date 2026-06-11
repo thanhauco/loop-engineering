@@ -291,7 +291,7 @@ const RENDER = {
       .join('<span class="dag-arr">→</span>');
     const failure = d.definition.failure
       .map((e) => `<code>${esc(e.from)} → ${esc(e.to)}</code>`).join(", ");
-    const fleet = d.fleet.map((l) => `<tr><td>${esc(l.name)}</td><td>${l.runs}</td>
+    const fleet = d.fleet.map((l) => `<tr class="loop-link" data-loop="${esc(l.name)}"><td>${esc(l.name)} <span class="drill">↗</span></td><td>${l.runs}</td>
       <td>${Math.round(l.success * 100)}%</td><td>${l.latency}s</td><td>$${l.cost.toFixed(2)}</td></tr>`).join("");
     const active = d.active.map((l) => `<tr><td>${esc(l.name)}</td>
       <td><span class="status-pill ${l.status.toLowerCase()}">● ${esc(l.status)}</span></td>
@@ -301,10 +301,40 @@ const RENDER = {
         <div class="dag">${nodes}</div>
         <p class="muted" style="margin-top:12px">failure route: ${failure || "—"}</p></section>
       <section class="row row-2" style="margin-top:14px">
-        <div class="panel"><div class="panel-head"><h2>Fleet</h2></div>
+        <div class="panel"><div class="panel-head"><h2>Fleet</h2><span class="muted">click a loop to drill in</span></div>
           <table class="loops-table"><thead><tr><th>Loop</th><th>Runs</th><th>Success</th><th>Latency</th><th>Cost</th></tr></thead><tbody>${fleet}</tbody></table></div>
         <div class="panel"><div class="panel-head"><h2>Active</h2></div>
           <table class="loops-table"><thead><tr><th>Loop</th><th>Status</th><th>Progress</th><th>Success</th></tr></thead><tbody>${active}</tbody></table></div>
+      </section>`;
+  },
+
+  loopdetail(d) {
+    const f = d.fleet;
+    const tax = Object.entries(d.taxonomy).sort((a, b) => b[1] - a[1]);
+    const max = Math.max(1, ...tax.map(([, n]) => n));
+    const bars = tax.length ? tax.map(([cat, n]) => `<div class="tl">
+      <div class="tl-row"><span>${esc(cat)}</span><b>${n}</b></div>
+      <div class="tl-bar"><i style="width:${(n / max) * 100}%"></i></div></div>`).join("")
+      : `<p class="muted">No failures for this loop.</p>`;
+    const rows = d.rows.map((r) => `<tr><td>${esc(r.input)}</td>
+      <td><span class="chip-cat">${esc(r.category)}</span></td>
+      <td>${severityPill(r.severity)}</td>
+      <td class="muted">${esc(r.root_cause)}</td>
+      <td>${r.ward_id ? `<code>${esc(r.ward_id)}</code>` : "—"}</td>
+      <td><span class="status-pill ${r.status === "repaired" ? "running" : "idle"}">${esc(r.status)}</span></td></tr>`).join("");
+    return `<div class="page-head"><div><h1>${esc(d.title)} <a class="link" id="backLoops">‹ all loops</a></h1><p>${esc(d.subtitle)}</p></div><div class="page-actions"><span class="realtime">● Live</span></div></div>
+      <section class="stat-grid" style="grid-template-columns:repeat(5,1fr)">
+        <div class="stat-card"><div class="sc-label">Runs (24h)</div><div class="sc-value">${f.runs}</div></div>
+        <div class="stat-card"><div class="sc-label">Success</div><div class="sc-value">${Math.round((f.success || 0) * 100)}%</div></div>
+        <div class="stat-card"><div class="sc-label">Avg latency</div><div class="sc-value">${f.latency}s</div></div>
+        <div class="stat-card"><div class="sc-label">Cost</div><div class="sc-value">$${(f.cost || 0).toFixed(2)}</div></div>
+        <div class="stat-card"><div class="sc-label">Incidents</div><div class="sc-value">${d.incident_count}</div></div>
+      </section>
+      <section class="row row-2" style="margin-top:14px">
+        <div class="panel"><div class="panel-head"><h2>Failure Taxonomy</h2><span class="muted">${d.repaired} repaired · ${d.unresolved} unresolved</span></div><div class="top-loops">${bars}</div></div>
+        <div class="panel"><div class="panel-head"><h2>Incidents</h2></div>
+          <table class="loops-table"><thead><tr><th>Input</th><th>Category</th><th>Severity</th><th>Root cause</th><th>Ward</th><th>Status</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="6" class="muted">no incidents</td></tr>'}</tbody></table></div>
       </section>`;
   },
 
@@ -526,6 +556,23 @@ function wireNav() {
   });
 }
 
+// per-loop drill-down
+async function showLoop(name) {
+  $$(".nav-item").forEach((x) => x.classList.remove("active"));
+  const content = $(".content");
+  content.innerHTML = `<div class="placeholder"><h2>Loading…</h2></div>`;
+  try {
+    const res = await fetch(`/api/loop/${encodeURIComponent(name)}`);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    content.innerHTML = RENDER.loopdetail(data);
+    const back = $("#backLoops");
+    if (back) back.addEventListener("click", () => showView("loops"));
+  } catch (e) {
+    content.innerHTML = `<div class="placeholder"><h2>Could not load loop</h2><p>${esc(e.message)}</p></div>`;
+  }
+}
+
 // in-view buttons (e.g. replay) + cross-view links
 function wireViewActions() {
   // Replay Center: real server-side replay with before/after.
@@ -561,6 +608,8 @@ function wireViewActions() {
       tr.style.display = !activeCat || tr.dataset.cat === activeCat ? "" : "none";
     });
   }));
+  // Loops: click a fleet row to drill into that loop.
+  $$(".loop-link").forEach((tr) => tr.addEventListener("click", () => showLoop(tr.dataset.loop)));
 }
 
 // ---- interactive knowledge graph (force-directed) ----
