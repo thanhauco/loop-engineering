@@ -344,6 +344,12 @@ pre.code { background: #05070b; border: 1px solid var(--line); border-radius: 10
 .filter-cat.sel { background: rgba(91,140,255,0.1); }
 .filter-cat.sel .tl-row span { color: var(--sky); }
 
+/* clickable loop rows (per-loop drill-down) */
+.loop-link { cursor: pointer; transition: background 0.15s; }
+.loop-link:hover { background: rgba(91,140,255,0.08); }
+.loop-link .drill { color: var(--faint); font-size: 11px; opacity: 0; transition: opacity 0.15s; }
+.loop-link:hover .drill { opacity: 1; color: var(--sky); }
+
 /* export bar */
 .export-bar { display: inline-flex; gap: 8px; }
 .export-bar .mini-btn { text-decoration: none; }
