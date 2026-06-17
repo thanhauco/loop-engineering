@@ -71,11 +71,44 @@ class Neo4jGraph:
     Pass any object with ``run(cypher, **params)`` (e.g. a neo4j Session). If you
     pass ``None``, the generated Cypher is collected in :attr:`statements` so you
     can inspect or ship it elsewhere — handy for tests and dry runs.
+
+    To write to a *live* database, use :meth:`connect`, which import-guards the
+    optional ``neo4j`` driver so Keystone keeps no hard dependency on it.
     """
 
     def __init__(self, session: Optional[Any] = None) -> None:
         self.session = session
         self.statements: List[Tuple[str, Dict[str, Any]]] = []
+        self._driver: Optional[Any] = None
+
+    @classmethod
+    def connect(cls, uri: str, user: str, password: str,
+                database: Optional[str] = None) -> "Neo4jGraph":
+        """Open a live Neo4j connection (requires the optional ``neo4j`` package).
+
+        Example::
+
+            kg = KnowledgeGraph(Neo4jGraph.connect("bolt://localhost:7687",
+                                                    "neo4j", "password"))
+        """
+        try:
+            from neo4j import GraphDatabase  # type: ignore
+        except ImportError as exc:  # pragma: no cover - exercised only with the pkg
+            raise RuntimeError(
+                "Neo4jGraph.connect requires the 'neo4j' package: pip install neo4j"
+            ) from exc
+        driver = GraphDatabase.driver(uri, auth=(user, password))
+        session = driver.session(database=database) if database else driver.session()
+        obj = cls(session=session)
+        obj._driver = driver
+        return obj
+
+    def close(self) -> None:
+        """Close the live session/driver, if any."""
+        if self.session is not None and hasattr(self.session, "close"):
+            self.session.close()
+        if self._driver is not None and hasattr(self._driver, "close"):
+            self._driver.close()
 
     def _exec(self, cypher: str, **params: Any) -> None:
         self.statements.append((cypher, params))
