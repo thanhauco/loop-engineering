@@ -116,6 +116,30 @@ class OpikSink:
             raise ValueError("OpikSink requires a live Opik client instance")
         self.client = client
 
+    @classmethod
+    def connect(cls, *, api_key: Optional[str] = None, project_name: str = "loop-engineering",
+                **kwargs: Any) -> "OpikSink":
+        """Open a live Opik client (requires the optional ``opik`` package).
+
+        Example::
+
+            sink = OpikSink.connect(project_name="my-fleet")
+
+        Any extra keyword args are forwarded to ``opik.Opik(...)``.
+        """
+        try:
+            import opik  # type: ignore
+        except ImportError as exc:  # pragma: no cover - only with the pkg
+            raise RuntimeError(
+                "OpikSink.connect requires the 'opik' package: pip install opik"
+            ) from exc
+        client_kwargs = dict(kwargs)
+        if api_key is not None:
+            client_kwargs["api_key"] = api_key
+        client_kwargs.setdefault("project_name", project_name)
+        client = opik.Opik(**client_kwargs)
+        return cls(client)
+
     def on_run(self, run: RunRecord) -> None:
         # The real Opik SDK exposes a `trace(...)` call; we stay duck-typed.
         log = getattr(self.client, "trace", None)
