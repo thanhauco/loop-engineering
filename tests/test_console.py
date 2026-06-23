@@ -78,3 +78,22 @@ def test_stream_events_emit_start_and_done():
     events = list(srv._stream_events())
     assert any('"type": "start"' in e for e in events)
     assert any('"type": "done"' in e for e in events)
+
+
+def test_loop_names_includes_fleet():
+    names = srv._loop_names()
+    assert "RAG Loop" in names
+    assert "Coding Loop" in names
+
+
+def test_loop_detail_aggregates_incidents():
+    d = srv._loop_detail("RAG Loop")
+    assert d["fleet"]["name"] == "RAG Loop"
+    assert d["incident_count"] >= 1
+    assert d["repaired"] + d["unresolved"] == d["incident_count"]
+    assert d["taxonomy"]
+
+
+def test_loop_detail_unknown_loop_errors():
+    assert "error" in srv._loop_detail("No Such Loop")
+
