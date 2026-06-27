@@ -208,3 +208,37 @@ def test_llm_analyst_survives_model_error():
     d = analyst.diagnose(run, suite.faults(run))
     assert d is not None  # fell back to deterministic
     assert "fold_accents" in d.mend_summary
+
+
+# --- live backend connect guards (no packages installed) ------------
+def test_neo4j_connect_guards_missing_package():
+    from keystone import Neo4jGraph
+
+    try:
+        import neo4j  # noqa: F401
+        pytest.skip("neo4j installed; guard path not exercised")
+    except ImportError:
+        pass
+    with pytest.raises(RuntimeError, match="neo4j"):
+        Neo4jGraph.connect("bolt://localhost:7687", "neo4j", "pw")
+
+
+def test_opik_connect_guards_missing_package():
+    from keystone import OpikSink
+
+    try:
+        import opik  # noqa: F401
+        pytest.skip("opik installed; guard path not exercised")
+    except ImportError:
+        pass
+    with pytest.raises(RuntimeError, match="opik"):
+        OpikSink.connect(project_name="test")
+
+
+def test_neo4j_dry_run_collects_statements():
+    from keystone import KnowledgeGraph, Neo4jGraph, WardCase
+
+    kg = KnowledgeGraph(Neo4jGraph(session=None))
+    kg.record_mend(WardCase("c1", {"title": "X"}, "rc", "fix", {"slug": "x"}, "r1"))
+    assert any("CAUSED_BY" in stmt for stmt, _ in kg.backend.statements)
+
